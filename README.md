@@ -2,11 +2,15 @@
   <img src="docs/images/icon.svg" width="72" height="72" alt="Flea">
 </p>
 
-<h1 align="center">Flea</h1>
+<h1 align="center">Flea (with Omdrop)</h1>
 
 <p align="center">
-  <strong>The fastest GUI file manager on Omarchy.</strong>
+  <strong>Flea with native Omdrop for Macs running Linux.</strong>
 </p>
+
+> **Fork notice:** This is a fork of [thisisgm/flea](https://github.com/thisisgm/flea) with [native Omdrop AirDrop integration (PR #468)](https://github.com/thisisgm/flea/pull/468) built in for supported Macs running Linux with built-in AWDL and [Omdrop](https://github.com/netmojo-systems/omdrop-plugin). PC users who want AirDrop should use upstream [Flea](https://github.com/thisisgm/flea) with Owly.
+>
+> Looking for the standalone plugin for stock Flea? See the [`plugin` branch](https://github.com/netmojo-systems/flea-omdrop/tree/plugin) or [netmojo-systems/flea-omdrop-plugin](https://github.com/netmojo-systems/flea-omdrop-plugin).
 
 <p align="center">
   <a href="https://github.com/tcballard/omarchy-badges"><img src="https://raw.githubusercontent.com/tcballard/omarchy-badges/85f859029e236e784e7b05ada6dbe73506d07a91/badges/v1/built-for-omarchy.svg" alt="Built for Omarchy"></a>
@@ -20,7 +24,7 @@
   <a href="#keyboard">Keyboard</a> |
   <a href="#build">Build</a> |
   <a href="docs/README.md">Docs</a> |
-  <a href="https://github.com/thisisgm/flea/releases">Releases</a>
+  <a href="https://github.com/netmojo-systems/flea-omdrop/releases">Releases</a>
 </p>
 
 <p align="center">
@@ -38,9 +42,13 @@
 - **Terminal interface.** `flea --tui` runs Flea in a terminal.
 - **Your settings.** 50 languages, Omarchy themes and text sizes, configurable menus, and Default, Vim, Mac, or Windows keys.
 
-## Install
+## Install (Macs running Linux with Omdrop)
 
-Flea ships in the [Omarchy](https://omarchy.org) Package Repository. Install it and make it your
+Install and configure [Omdrop](https://github.com/netmojo-systems/omdrop-plugin) and its supported AWDL driver first. Then download the `aarch64` release tarball (`flea-v0.5.0-linux-aarch64.tar.gz`) and its `.sha256` from [Releases](https://github.com/netmojo-systems/flea-omdrop/releases), verify the checksum, and install it (or build from source with `cargo +1.100.0 build --release --locked --workspace --bins`).
+
+### Stock Flea (upstream)
+
+Upstream Flea ships in the [Omarchy](https://omarchy.org) Package Repository. Install it and make it your
 default file manager, file chooser, and `Super+Shift+F` app:
 
 ```bash
