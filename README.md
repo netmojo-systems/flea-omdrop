@@ -46,6 +46,10 @@
 
 Install and configure [Omdrop](https://github.com/netmojo-systems/omdrop-plugin) and its supported AWDL driver first. Then download the `aarch64` release tarball (`flea-v0.5.0-linux-aarch64.tar.gz`) and its `.sha256` from [Releases](https://github.com/netmojo-systems/flea-omdrop/releases), verify the checksum, and install it (or build from source with `cargo +1.100.0 build --release --locked --workspace --bins`).
 
+<p align="center">
+  <img src="docs/images/omdrop-send-with-airdrop.png" alt="Flea context menu showing Send with AirDrop peers discovered via Omdrop alongside the Omdrop panel">
+</p>
+
 ### Stock Flea (upstream)
 
 Upstream Flea ships in the [Omarchy](https://omarchy.org) Package Repository. Install it and make it your
