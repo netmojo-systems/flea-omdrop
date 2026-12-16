@@ -1,18 +1,14 @@
 # Omdrop for Flea
 
-**Recommended:** If you don’t mind waiting for a large Rust build, install [Flea’s native Omdrop integration (PR #468)](https://github.com/thisisgm/flea/pull/468). On Apple Silicon, it lets you send files from Flea’s **AirDrop** menu, see transfer progress inside Flea, and manage receiving in **Settings → Plugins → AirDrop**. You don’t need this standalone plugin with that build.
+**Recommended:** Install [**Flea with native Omdrop for Macs running Linux**](https://github.com/netmojo-systems/flea-omdrop) — the prebuilt fork of Flea with [PR #468](https://github.com/thisisgm/flea/pull/468) integrated. On supported Macs running Linux with built-in AWDL and Omdrop, it lets you send files from Flea’s **AirDrop** menu, see transfer progress inside Flea, and manage receiving in **Settings → Plugins → AirDrop**. You don’t need this standalone plugin with that build.
 
-Ask your coding agent:
-
-> Build and install https://github.com/thisisgm/flea/pull/468 locally for the full Omdrop integration.
-
-**Prefer stock Flea without a rebuild?** Install the standalone plugin below. It adds a separate **Omdrop** entry to the file menu and **Settings → Plugins** in Flea 0.4.3, and leaves the built-in AirDrop settings unchanged, but unusable on a Mac.
+**Prefer stock Flea?** Install the standalone plugin below. It adds a separate **Omdrop** entry to the file menu and **Settings → Plugins** in stock Flea, and leaves the built-in AirDrop settings unchanged (unusable on a Mac).
 
 ## Install on Omarchy or Arch Linux
 
 Install and configure [Omdrop](https://github.com/netmojo-systems/omdrop-plugin) and its supported radio driver first. You need a working `omdrop` CLI, a systemd user session and a desktop notification service.
 
-Download `flea-omdrop-0.1.0-1-any.pkg.tar.zst` and `SHA256SUMS` from the [release](https://github.com/netmojo-systems/flea-omdrop/releases/tag/v0.1.0). In the download directory:
+Download `flea-omdrop-0.1.0-1-any.pkg.tar.zst` and `SHA256SUMS` from the [release](https://github.com/netmojo-systems/flea-omdrop-plugin/releases/tag/v0.1.0). In the download directory:
 
 ```sh
 sha256sum -c SHA256SUMS
@@ -28,7 +24,7 @@ This is a prebuilt, architecture-independent Arch package. The adapter uses Pyth
 With `flea`, `omdrop`, Python 3, systemd, util-linux and `notify-send` installed:
 
 ```sh
-flea plugin add https://github.com/netmojo-systems/flea-omdrop.git
+flea plugin add https://github.com/netmojo-systems/flea-omdrop-plugin.git
 flea plugin enable netmojo.omdrop
 ```
 
