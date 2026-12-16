@@ -8,7 +8,7 @@
   <strong>Flea with native Omdrop for Macs running Linux.</strong>
 </p>
 
-> **Fork notice:** This is a fork of [thisisgm/flea](https://github.com/thisisgm/flea) with [native Omdrop AirDrop integration (PR #468)](https://github.com/thisisgm/flea/pull/468) built in for supported Macs running Linux with built-in AWDL and [Omdrop](https://github.com/netmojo-systems/omdrop-plugin). PC users who want AirDrop should use upstream [Flea](https://github.com/thisisgm/flea) with Owly.
+> **Fork notice:** This is a fork of [thisisgm/flea](https://github.com/thisisgm/flea) with [native Omdrop AirDrop integration (PR #468)](https://github.com/thisisgm/flea/pull/468) built in for supported Macs running Linux with built-in AWDL and [Omdrop](https://github.com/netmojo-systems/omdrop-plugin). PC users who want AirDrop should use upstream [Flea](https://github.com/thisisgm/flea) with [Owly](https://github.com/t4t5/owly).
 >
 > Looking for the standalone plugin for stock Flea? See the [`plugin` branch](https://github.com/netmojo-systems/flea-omdrop/tree/plugin) or [netmojo-systems/flea-omdrop-plugin](https://github.com/netmojo-systems/flea-omdrop-plugin).
 
@@ -44,7 +44,45 @@
 
 ## Install (Macs running Linux with Omdrop)
 
-Install and configure [Omdrop](https://github.com/netmojo-systems/omdrop-plugin) and its supported AWDL driver first. Then download the `aarch64` release tarball (`flea-v0.5.0-linux-aarch64.tar.gz`) and its `.sha256` from [Releases](https://github.com/netmojo-systems/flea-omdrop/releases), verify the checksum, and install it (or build from source with `cargo +1.100.0 build --release --locked --workspace --bins`).
+Install and configure [Omdrop](https://github.com/netmojo-systems/omdrop-plugin) and its supported AWDL driver first so `omdrop` is on `PATH`.
+
+Install the pre-built `aarch64` binary directly from [Releases](https://github.com/netmojo-systems/flea-omdrop/releases) (installs to `~/.local/bin` and `~/.local/share/flea`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/netmojo-systems/flea-omdrop/main/packaging/install.sh \
+  | FLEA_INSTALL_BASE_URL=https://github.com/netmojo-systems/flea-omdrop/releases \
+    bash -s -- --version 0.5.0
+```
+
+Optionally make Flea your default file manager and file chooser:
+
+```bash
+flea --default
+```
+
+<details>
+<summary>Manual tarball download, source build, and uninstall</summary>
+
+Download and verify the tarball directly:
+
+```bash
+curl -fsSLO https://github.com/netmojo-systems/flea-omdrop/releases/download/v0.5.0/flea-v0.5.0-linux-aarch64.tar.gz
+curl -fsSLO https://github.com/netmojo-systems/flea-omdrop/releases/download/v0.5.0/flea-v0.5.0-linux-aarch64.tar.gz.sha256
+sha256sum -c flea-v0.5.0-linux-aarch64.tar.gz.sha256
+tar -xzf flea-v0.5.0-linux-aarch64.tar.gz
+```
+
+Or build from source with `cargo +1.100.0 build --release --locked --workspace --bins`.
+
+To uninstall:
+
+```bash
+flea --default off
+curl -fsSL https://raw.githubusercontent.com/netmojo-systems/flea-omdrop/main/packaging/install.sh \
+  | bash -s -- --uninstall
+```
+
+</details>
 
 <p align="center">
   <img src="docs/images/omdrop-send-with-airdrop.png" alt="Flea context menu showing Send with AirDrop peers discovered via Omdrop alongside the Omdrop panel">
