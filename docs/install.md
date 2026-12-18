@@ -42,13 +42,44 @@ release. `flea --default` and `flea --picker` write per-user files, so the move 
 `mutt` also ships `/usr/bin/flea`, so the package conflicts with it; remove `mutt` (or switch to
 `neomutt`) first, or run `sudo pacman -S flea` and answer `y`.
 
+## NixOS
+
+Install or run Flea on NixOS using the tracked flake at the repository root:
+
+```bash
+nix run github:thisisgm/flea
+```
+
+On NixOS system configurations, add `inputs.flea.packages.<system>.default` to
+`environment.systemPackages` (or apply `inputs.flea.overlays.default` and install `pkgs.flea`).
+
+In Home Manager, import `inputs.flea.homeManagerModules.default` to configure `programs.flea`
+declaratively:
+
+```nix
+{
+  programs.flea = {
+    enable = true;
+    portalEnable = false;
+    fileManager1Enable = false;
+  };
+}
+```
+
+The Home Manager module defaults to a package without pre-installed portal or `FileManager1`
+registrations so `portalEnable` and `fileManager1Enable` control those D-Bus and portal files
+declaratively across store upgrades (prefer those options over `flea --default` on Home Manager).
+The flake pins the exact Rust toolchain from `rust-toolchain.toml` via `oxalica/rust-overlay`,
+sets ELF `RUNPATH` on `flea` and `flea-gui` for sandboxed runtime libraries without exporting
+`LD_LIBRARY_PATH` to launched apps, and rewrites desktop and D-Bus `Exec=` paths into the Nix store.
+
 ## Dependencies
 
 [PKGBUILD](../PKGBUILD) is the authoritative package list (`depends`, `makedepends`, and
 `optdepends`). The main categories are:
 
-- **Build (`makedepends`):** `cargo` (Rust 1.99+, [rust-toolchain.toml](../rust-toolchain.toml)
-  pins 1.100.0), `git` (fetches the pinned GPUI fork during `prepare()`), and `pkgconf`.
+- **Build (`makedepends`):** `cargo` (Rust 1.100.1+, [rust-toolchain.toml](../rust-toolchain.toml)
+  pins 1.100.1), `git` (fetches the pinned GPUI fork during `prepare()`), and `pkgconf`.
 - **Runtime (`depends`):** `omarchy`, C/C++ runtime (`glibc`, `gcc-libs`), Wayland/X11 and GPU
   libraries (`wayland`, `libxcb`, `libxkbcommon`, `libxkbcommon-x11`, `fontconfig`, `glib2`,
   `libglvnd`, `vulkan-icd-loader`, `vulkan-driver`), preview and search tools (`bat`, `jq`, `libheif`,

@@ -156,13 +156,14 @@ pub struct Drawn {
     pub editing: bool,
     pub drop: Option<DropKind>,
     pub lines: usize,
-    pub washes: [Option<Rect>; 2],
+    pub washes: Option<Rc<[Rect]>>,
     tile: Option<Rc<Tile>>,
     image: Option<Arc<RenderImage>>,
+    pub(crate) plugin_icon: Option<SharedString>,
     clip: Option<Clip>,
     language: Option<(SharedString, &'static [u8])>,
     bold: bool,
-    painted_mark: std::cell::Cell<Option<crate::row::language_capture::Placement>>,
+    pub(crate) painted_mark: std::cell::Cell<Option<crate::row::language_capture::Placement>>,
 }
 
 impl Drawn {
@@ -330,6 +331,7 @@ impl GridState {
 pub struct GridElement {
     owner: Option<crate::accessibility::PaneOwner>,
     accessible_label: Option<String>,
+    icon_path: Option<Rc<str>>,
     held: Rc<Held>,
     shown: Option<Rc<[usize]>>,
     view: GridView,
@@ -340,6 +342,11 @@ pub struct GridElement {
 }
 
 impl GridElement {
+    pub(crate) fn with_icon_path(mut self, path: Rc<str>) -> Self {
+        self.icon_path = Some(path);
+        self
+    }
+
     fn prepare_hover(
         &self,
         state: &mut GridState,
@@ -373,6 +380,7 @@ impl GridElement {
         Self {
             owner: None,
             accessible_label: None,
+            icon_path: None,
             held,
             shown,
             view,

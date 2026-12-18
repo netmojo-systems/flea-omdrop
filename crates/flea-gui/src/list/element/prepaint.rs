@@ -105,6 +105,8 @@ impl ListElement {
             metrics.slot
         };
         let slot_pixels = (side * window.scale_factor()).ceil() as u32;
+        let mut row_icons =
+            crate::g2::plugins::custom_icons::Frame::new(self.icon_path.as_deref(), cx);
         for view_at in first..last.max(first) {
             let index = self.shown.as_ref().map_or(view_at, |rows| rows[view_at]);
             let marks = self.states.row(index, held.listing);
@@ -118,6 +120,7 @@ impl ListElement {
                     state: marks,
                     bold_match: false,
                     picture: None,
+                    plugin_icon: None,
                     painted_mark: Default::default(),
                 });
                 continue;
@@ -167,6 +170,15 @@ impl ListElement {
                     .bold
                     .get_or_init(|| bold_name(&prepared, &shaping, window));
             }
+            let picture = pictures.lend(index, facts).map(|picture| {
+                let dim = if clip == Some(ClipMark::Cut) {
+                    CUT_DIM
+                } else {
+                    1.
+                };
+                pictures.slotted(picture, slot_pixels, dim)
+            });
+            let plugin_icon = row_icons.row(Some(facts), picture.is_some(), cx);
             visible.push(Shown {
                 index,
                 view: view_at,
@@ -176,16 +188,11 @@ impl ListElement {
                 bold_match,
                 painted_mark: Default::default(),
                 // Row.qml dims a cut row's thumbnail with the rest of its mark.
-                picture: pictures.lend(index, facts).map(|picture| {
-                    let dim = if clip == Some(ClipMark::Cut) {
-                        CUT_DIM
-                    } else {
-                        1.
-                    };
-                    pictures.slotted(picture, slot_pixels, dim)
-                }),
+                picture,
+                plugin_icon,
             });
         }
+        row_icons.queue(metrics.mark, window, cx);
         let mut text = palette.text_inks(window, cx);
         if self.states.selected.is_some() {
             text.selection = palette.selection.for_window(palette.background, window, cx);

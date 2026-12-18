@@ -1,6 +1,7 @@
 //! Prepaint picks the drawn tiles and their prepared captions; paint lays plates, then pictures, marks and glyphs in one layer.
 use super::{Bold, Drawn, DropKind, GridElement, GridState, Ink};
 use crate::accessibility::{listing::ListingRow, Viewport};
+use crate::g2::plugins::custom_icons;
 use crate::grid::{
     captions,
     geometry::{Rect, CACHE_ROWS},
@@ -9,8 +10,8 @@ use crate::grid::{
     Shown,
 };
 use gpui::{
-    fill, outline, point, px, App, BorderStyle, Bounds, ContentMask, Element, ElementId,
-    GlobalElementId, InspectorElementId, LayoutId, Pixels, Window,
+    fill, px, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
+    LayoutId, Pixels, Window,
 };
 use std::rc::Rc;
 
@@ -22,8 +23,9 @@ const CUT: f32 = 0.55;
 
 #[path = "ground.rs"]
 mod ground;
+pub(super) use ground::baseline as tip_baseline;
 pub(super) use ground::bounds_of;
-use ground::{baseline, label_run, paint_ground, plate};
+use ground::{label_run, paint_ground, plate};
 #[path = "tile_paint.rs"]
 mod tile_paint;
 
@@ -44,7 +46,13 @@ pub(super) fn caption_line<'a>(
 }
 
 impl GridElement {
-    fn prepare(&self, state: &mut GridState, bounds: Bounds<Pixels>, window: &Window) {
+    fn prepare(
+        &self,
+        state: &mut GridState,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+        cx: &mut App,
+    ) {
         let shown = self
             .shown
             .as_deref()
@@ -76,6 +84,7 @@ impl GridElement {
         drawn.clear();
         let line = layout.metrics.caption_line;
         let query = &self.overlay.query;
+        let mut row_icons = custom_icons::Frame::new(self.icon_path.as_deref(), cx);
         for at in range {
             let Some(listing) = shown.at(at) else {
                 continue;
@@ -119,7 +128,7 @@ impl GridElement {
                     )
                 })
             } else {
-                [None, None]
+                None
             };
             if let Some(tile) = tile.as_ref().filter(|_| marked && cursor) {
                 let kept = bold.as_ref().is_some_and(|held| {
@@ -179,6 +188,7 @@ impl GridElement {
                 language: row
                     .filter(|_| thumbnail.is_none())
                     .and_then(|row| self.decor.language(row)),
+                plugin_icon: row_icons.row(row, thumbnail.is_some(), cx),
                 image: thumbnail.map(|thumb| thumb.image.clone()),
                 tile,
                 clip,
@@ -188,7 +198,10 @@ impl GridElement {
         if !drawn.iter().any(|drawn| drawn.bold) {
             *bold = None;
         }
-        // GridTile.qml nameTip: only on the hovered tile, not editing, not a drop target, and elided.
+        let logical = drawn
+            .first()
+            .map_or(1., |first| layout.mark(first.slot).width);
+        row_icons.queue(logical, window, cx);
         self.prepare_hover(state, layout, scroll, bounds);
         let shown_tip = state.drawn.iter().find(|drawn| {
             drawn.hovered && !drawn.editing && drawn.drop.is_none() && drawn.elided()
@@ -264,7 +277,7 @@ impl Element for GridElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let mut state = self.state.borrow_mut();
-        self.prepare(&mut state, bounds, window);
+        self.prepare(&mut state, bounds, window, cx);
         if state.shaped_labels.is_none() && state.drawn.iter().any(|drawn| drawn.drop.is_some()) {
             let size = px(state
                 .layout
@@ -333,7 +346,7 @@ impl Element for GridElement {
                     let cell = bounds_of(origin, drawn.cell);
                     super::drop::paint(cell, &ink, drawn.selected, window);
                 }
-                for wash in drawn.washes.iter().flatten() {
+                for wash in drawn.washes.as_deref().unwrap_or_default() {
                     let at = Rect {
                         x: drawn.caption.x + wash.x,
                         y: drawn.caption.y + wash.y,
@@ -354,26 +367,11 @@ impl Element for GridElement {
                 }
             });
             if let Some(tip) = &state.tip {
-                let plate = bounds_of(origin, tip.rect);
-                window.paint_layer(|window| {
-                    window.paint_quad(fill(plate, ink.background));
-                    window.paint_quad(outline(plate, ink.muted_frame, BorderStyle::Solid));
-                    let gap = state
-                        .layout
-                        .as_ref()
-                        .map_or(0., |layout| layout.metrics.gap);
-                    for (at, run) in tip.lines.iter().enumerate() {
-                        let top = plate.origin.y + px(gap / 2. + at as f32 * tip.line);
-                        let _ = window.paint_glyph_run(
-                            point(
-                                plate.origin.x + px(gap),
-                                baseline(run, top, tip.line, window),
-                            ),
-                            run,
-                            ink.foreground,
-                        );
-                    }
-                });
+                let gap = state
+                    .layout
+                    .as_ref()
+                    .map_or(0., |layout| layout.metrics.gap);
+                super::tip::paint(tip, origin, gap, &ink, window);
             }
             // A cut picture fades toward its own ground, which the pane exposes no opacity for; marks and glyphs fade by ink.
             for drawn in state.drawn.iter().filter(|drawn| {

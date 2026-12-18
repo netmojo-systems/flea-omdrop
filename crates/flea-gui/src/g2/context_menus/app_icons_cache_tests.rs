@@ -10,7 +10,7 @@ fn icon() -> Arc<RenderImage> {
 #[test]
 fn atomicity_icon_cache_evicts_the_least_recently_used_slot() {
     let mut cache = AppIcons::default();
-    let key = |index: usize| (index.to_string(), 16);
+    let key = |index: usize| (SharedString::from(index.to_string()), 16);
     for index in 0..MAX_HELD_ICONS {
         let (request, evicted) = cache.request(key(index)).unwrap();
         assert!(evicted.is_none());
@@ -92,7 +92,7 @@ fn app_icons_share_pending_rasters_and_notify_live_watchers(cx: &mut gpui::TestA
     ];
     let (key, request, closed_owner) = closed
         .update(cx, |_, window, cx| {
-            let key = (path.clone(), pixels(16., window));
+            let key = (SharedString::from(path.clone()), pixels(16., window));
             load([path.clone()], 16., window, cx);
             (
                 key.clone(),
@@ -169,7 +169,7 @@ fn app_icons_clear_watchers_when_resolution_fails(cx: &mut gpui::TestAppContext)
     let handle = cx.add_window(|_, _| AtlasHost(Vec::new()));
     let (key, request) = handle
         .update(cx, |_, window, cx| {
-            let key = (path.clone(), pixels(16., window));
+            let key = (SharedString::from(path.clone()), pixels(16., window));
             load([path.clone(), path], 16., window, cx);
             let owner = cx.entity_id();
             let slot = &cx.global::<AppIcons>().held[&key];
@@ -195,7 +195,7 @@ fn atomicity_icon_eviction_releases_the_active_window_atlas(cx: &mut gpui::TestA
         let side = pixels(16., window);
         let cache = cx.default_global::<AppIcons>();
         for name in &names {
-            let key = (name.clone(), side);
+            let key = (SharedString::from(name.clone()), side);
             let (request, _) = cache.request(key.clone()).unwrap();
             cache.complete(&key, request, icon());
         }
@@ -212,10 +212,13 @@ fn atomicity_icon_eviction_releases_the_active_window_atlas(cx: &mut gpui::TestA
             let cache = cx.default_global::<AppIcons>();
             let side = pixels(16., window);
             for name in &names {
-                let image = cache.held[&(name.clone(), side)].image.as_ref().unwrap();
+                let image = cache.held[&(SharedString::from(name.clone()), side)]
+                    .image
+                    .as_ref()
+                    .unwrap();
                 assert!(window.has_image_atlas_entry(image));
             }
-            let oldest = cache.held[&(names[0].clone(), side)]
+            let oldest = cache.held[&(SharedString::from(names[0].clone()), side)]
                 .image
                 .as_ref()
                 .unwrap();
@@ -237,4 +240,48 @@ fn atomicity_icon_eviction_releases_the_active_window_atlas(cx: &mut gpui::TestA
         assert!(!window.has_image_atlas_entry(&evicted));
     })
     .unwrap();
+}
+
+#[gpui::test]
+fn empty_builtin_frame_releases_raster_capacity_for_another_window(cx: &mut gpui::TestAppContext) {
+    use crate::g2::plugins::custom_icons::Frame;
+    let a = cx.add_window(|_, _| AtlasHost(Vec::new()));
+    let b = cx.add_window(|_, _| AtlasHost(Vec::new()));
+    let names = (0..MAX_HELD_ICONS)
+        .map(|i| format!("/missing/icon-{i}.png"))
+        .collect::<Vec<_>>();
+    a.update(cx, |_, window, cx| {
+        // Both panes in one frame own all 256 keys between them.
+        for pane in names.chunks(128) {
+            load_listing(
+                pane.iter().map(SharedString::from).collect(),
+                16.,
+                None,
+                window,
+                cx,
+            );
+        }
+    })
+    .unwrap();
+    let new = SharedString::from("/missing/new.png");
+    b.update(cx, |_, window, cx| {
+        load([new.to_string()], 16., window, cx);
+        assert!(!is_held(&new, 16., window, cx));
+    })
+    .unwrap();
+    a.update(cx, |_, window, cx| {
+        Frame::new(Some("/plain"), cx).queue(16., window, cx);
+    })
+    .unwrap();
+    b.update(cx, |_, window, cx| {
+        load([new.to_string()], 16., window, cx);
+        assert!(is_held(&new, 16., window, cx));
+    })
+    .unwrap();
+}
+
+pub(crate) fn is_protected(path: &str, logical: f32, window: &Window, cx: &App) -> bool {
+    cx.try_global::<AppIcons>().is_some_and(|cache| {
+        cache.is_protected(&(path.into(), pixels(logical, window)), &HashSet::new())
+    })
 }

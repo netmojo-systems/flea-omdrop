@@ -16,7 +16,7 @@ impl GridElement {
         origin: gpui::Point<Pixels>,
         inks: (&Ink, Option<RowMarks>, &mut crate::palette::RowIcons),
         window: &mut Window,
-        cx: &App,
+        cx: &mut App,
     ) {
         drawn.painted_mark.set(None);
         let (ink, marks, icons) = inks;
@@ -34,7 +34,24 @@ impl GridElement {
         };
         let cut = drawn.clip.as_ref().is_some_and(|clip| clip.cut);
         let dim = if cut { CUT } else { 1. };
-        if let (Some(image), Some(picture)) = (&drawn.image, drawn.picture) {
+        let mark_rect = layout.mark(drawn.slot);
+        let slot = bounds_of(origin, mark_rect);
+        let cut_ground = cut.then(|| {
+            super::plate(drawn, ink, self.focus.focused())
+                .map_or(ink.background, |plate| ink.background.blend(plate))
+        });
+        let painted_plugin = drawn.plugin_icon.as_ref().is_some_and(|icon| {
+            crate::g2::plugins::file_icons::paint_icon(
+                icon,
+                mark_rect.width,
+                slot,
+                cut_ground,
+                window,
+                cx,
+            )
+        });
+        if painted_plugin {
+        } else if let (Some(image), Some(picture)) = (&drawn.image, drawn.picture) {
             let at = bounds_of(origin, picture);
             let painted = window
                 .paint_image(at, at, Corners::default(), image.clone(), 0, false)
@@ -44,7 +61,6 @@ impl GridElement {
             }
         } else {
             let (key, data) = drawn.mark_svg();
-            let slot = bounds_of(origin, layout.mark(drawn.slot));
             let mark_ink = if selected {
                 ink.selection.file_icon(cut)
             } else {

@@ -149,7 +149,7 @@ plus plug chevron-left chevron-right folder file
 ```
 
 A menu row's mark name, listed under menu-action below, also draws on the Settings row. For example, Checksums'
-`hash` gives its row the same mark as its Verify Checksum… menu row.
+`hash` gives its row the same mark as its Verify Checksum&hellip; menu row.
 An unknown glyph draws no mark. Glyph names are not manifest validation errors.
 A plugin can instead set the top-level `mark` path to its own SVG.
 The Settings view loads the file once, in the background, with a 65,536-byte limit.
@@ -272,6 +272,7 @@ Each kind has a working example under [examples/plugins](examples/plugins), desc
 | `place` | `place` object with `label` | A rail row for a local folder or plugin-owned listing, under its optional `title`. |
 | `previewer` | `previewer` object with `mime` and `output` | The preview column and Quick Look, through the thumbnail sandbox. |
 | `shelf` | `shelf` object with `omarchyPlugin` | The named Omarchy bar plugin's switch and generated Settings page. |
+| `file-icons` | `fileIcons` object | MIME-keyed icons in List, Grid and Columns views when no thumbnail draws. |
 
 Menu actions use an `id` and `label`. Optional `menus` contains `file`, `background`, or both; the default is `file`.
 `when.minItems` defaults to 1, `maxItems` defaults to 512, and both must be whole numbers from 0 through 512.
@@ -307,7 +308,7 @@ controls. The plugin supplies data, never UI code:
 ```json
 {
   "id": "sha256",
-  "label": "Verify Checksum…",
+  "label": "Verify Checksum\u2026",
   "input": {
     "key": "checksum",
     "title": "Verify Checksum",
@@ -457,7 +458,7 @@ This example asks for the expected checksum in Flea's input card, described abov
   "menuActions": [
     {
       "id": "sha256",
-      "label": "Verify Checksum…",
+      "label": "Verify Checksum\u2026",
       "glyph": "hash",
       "when": {"minItems": 1, "maxItems": 512, "folders": false},
       "input": {"key": "checksum", "title": "Verify Checksum", "label": "Checksum", "submit": "Verify",
@@ -503,6 +504,7 @@ those words is ignored. Activating a row opens its location in the pane. This ex
   "kinds": ["rail-section"],
   "entryPoints": {"run": "bin/run"},
   "railSection": {"title": "Syncthing", "refreshSec": 5},
+  "mark": "mark.svg",
   "access": []
 }
 ```
@@ -586,6 +588,7 @@ files.
   "kinds": ["previewer"],
   "entryPoints": {"run": "preview.py"},
   "previewer": {"mime": ["application/x-bittorrent"], "output": "text"},
+  "mark": "mark.svg",
   "access": ["selection"]
 }
 ```
@@ -613,6 +616,50 @@ bar.
 {"schemaVersion": 1,"id":"example.pile","name":"Pile","version":"1.0.0","author":"Me","license":"MIT",
 "description":"Switches a bar pile.","kinds":["shelf"],"entryPoints":{"run":"bin/run"},
 "shelf":{"omarchyPlugin":"pile"},"access":[]}
+```
+
+#### file-icons
+
+See [Custom icons and icon packs](docs/icon-packs.md) for per-item overrides and packs that need no plugin.
+
+A `file-icons` plugin returns a cached mapping from MIME types to icon names or absolute icon file paths. Flea asks
+once after startup and again when the plugin is enabled or its settings change; scrolling never calls the plugin per
+file. Each response holds at most 1,024 entries under `icons` and must fit within the 64 KiB `maxMessageBytes`
+transport cap. Keys are MIME types (`image/svg+xml`) or `type/*`
+wildcards (`video/*`), at most 128 ASCII bytes; values are non-empty freedesktop icon names (`org.inkscape.Inkscape`)
+or absolute paths to icon files, at most 1,024 bytes without control characters. Exact MIME matches win over `type/*`
+wildcards, and canonical MIME aliases are matched in both directions after exact raw matches. When several `file-icons` plugins are
+enabled, earlier plugins in the list win on duplicate keys. Thumbnails always take priority over plugin icons, folders
+and symlinks keep Flea's built-in marks, and any unmapped MIME type or missing icon falls back to Flea's default glyph.
+
+```json manifest=examples/plugins/file-icons/manifest.json
+{
+  "schemaVersion": 1,
+  "id": "example.file-icons",
+  "name": "File Icons",
+  "version": "1.0.0",
+  "author": "Flea contributors",
+  "license": "MIT",
+  "description": "Maps MIME types to desktop icon names or icon file paths.",
+  "kinds": ["file-icons"],
+  "fileIcons": {"glyph": "image"},
+  "access": [],
+  "schema": [
+    {
+      "key": "useDesktopApps",
+      "label": "Use default desktop apps",
+      "type": "boolean",
+      "defaultValue": false,
+      "hint": "Read default application Icon= entries from mimeapps.list."
+    }
+  ],
+  "entryPoints": {"run": "plugin.py"}
+}
+```
+
+```json exchange=file-icons
+{"op":"file-icons"}
+{"op":"file-icons","icons":{"image/svg+xml":"org.inkscape.Inkscape","application/pdf":"org.gnome.Evince","video/*":"vlc"}}
 ```
 
 ### Run an action from outside
@@ -664,7 +711,8 @@ The versioned contract is [docs/plugin-protocol.json](docs/plugin-protocol.json)
 Stdin and stdout carry UTF-8 JSON objects, one complete object per newline. Flush each output line.
 The executable runs directly from its plugin folder; the host does not invoke a shell around its entry path.
 Keep stdout for protocol messages and diagnostics on stderr.
-The process runs in its own process group with `LC_ALL=C`, at most 512 MiB of address space and 256 open files.
+The process runs in its own process group with `LC_ALL=C`, up to 4 GiB of address space (clamped to any lower
+inherited hard limit), and 256 open files.
 Runtimes that reserve a large virtual address space at start can fail under that limit.
 
 Flea's first message is:

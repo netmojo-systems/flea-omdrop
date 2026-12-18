@@ -184,10 +184,12 @@ pub(super) fn mark_ink(
     icons.on(ink, wash, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_icon(
     shown: &Shown,
     layout: (&ListView, Metrics),
     ink: Hsla,
+    cut_ground: Option<Hsla>,
     origin: (Pixels, Pixels, Option<&flea::protocol::RowFacts>),
     label_x: f32,
     window: &mut Window,
@@ -198,6 +200,23 @@ pub(super) fn paint_icon(
     let offset =
         leading(view, &metrics) + row.map_or(0., |row| super::outline::indent(row, &metrics));
     shown.painted_mark.set(None);
+    let at = point(
+        left + px(metrics.pad + offset + (metrics.slot - metrics.mark) / 2.),
+        top + px((metrics.row - metrics.mark) / 2.),
+    );
+    let slot = Bounds::new(at, size(px(metrics.mark), px(metrics.mark)));
+    if let Some(icon) = &shown.plugin_icon
+        && crate::g2::plugins::file_icons::paint_icon(
+            icon,
+            metrics.mark,
+            slot,
+            cut_ground,
+            window,
+            cx,
+        )
+    {
+        return (1, 0);
+    }
     if let Some(picture) = &shown.picture {
         let side = if view.dual {
             metrics.mark
@@ -214,16 +233,11 @@ pub(super) fn paint_icon(
         paint_in_slot(picture, slot, window);
         return (1, 1);
     }
-    let at = point(
-        left + px(metrics.pad + offset + (metrics.slot - metrics.mark) / 2.),
-        top + px((metrics.row - metrics.mark) / 2.),
-    );
     let mark = row
         .and_then(|row| super::outline::mark(view, row))
         .or_else(|| shown.prepared.as_ref().map(|prepared| prepared.mark))
         .unwrap_or(Mark::File);
     let (key, data) = mark.svg();
-    let slot = Bounds::new(at, size(px(metrics.mark), px(metrics.mark)));
     if paint_mark(key, data, at, metrics.mark, ink, window, cx) && row.is_some() {
         shown.painted_mark.set(Some((
             mark,
