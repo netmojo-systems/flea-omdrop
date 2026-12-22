@@ -139,6 +139,13 @@ pub fn verdict(stderr: &str, exit_code: i32) -> Verdict {
     Verdict::Failed(reason(stderr))
 }
 
+// Sample input: "100 / 400 bytes" (written with leading '\r' on stderr while uploading).
+pub fn progress(step: &str) -> Option<(u64, u64)> {
+    let (sent, rest) = step.trim().split_once(" / ")?;
+    let total = rest.strip_suffix(" bytes")?;
+    Some((sent.parse().ok()?, total.parse().ok()?))
+}
+
 // Omdrop's last sentence on stderr, its own words for why a run failed; empty when it said none.
 pub fn reason(stderr: &str) -> String {
     stderr
