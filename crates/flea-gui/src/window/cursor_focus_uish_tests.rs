@@ -1,9 +1,7 @@
 //! The mounted Grid and Columns cursor must lose its accent while another control owns input.
 use super::{columns_tests::host, startup::View};
 use crate::columns::geometry::Slot;
-use gpui::{
-    point, px, size, Bounds, Hsla, Pixels, TestAppContext, VisualTestContext, WindowHandle,
-};
+use gpui::{point, px, size, Bounds, Pixels, TestAppContext, VisualTestContext, WindowHandle};
 
 fn cursor_paint(
     cx: &mut TestAppContext,
@@ -15,7 +13,7 @@ fn cursor_paint(
     host::change(cx, handle, |shell, window, cx| {
         assert_eq!(shell.list_states(0, window, cx).focused, focused);
         let host = shell.panes[0].as_ref().unwrap();
-        let (bounds, foreground, accent, edge) = match view {
+        let (bounds, foreground, colors) = match view {
             View::Grid => {
                 let grid = host.grid.as_ref().unwrap().state.borrow();
                 let cursor = grid.drawn().iter().find(|tile| tile.cursor).unwrap();
@@ -25,7 +23,7 @@ fn cursor_paint(
                     size(px(rect.width), px(rect.height)),
                 );
                 let ink = grid.ink.unwrap();
-                (bounds, ink.foreground, ink.accent, ink.accent_frame)
+                (bounds, ink.foreground, ink.controls)
             }
             View::Columns => {
                 let columns = host.columns.as_ref().unwrap();
@@ -38,15 +36,11 @@ fn cursor_paint(
                     size(drawn.bounds.size.width, px(drawn.row_height)),
                 );
                 let ink = paint.painted.unwrap();
-                (bounds, ink.foreground, ink.accent, ink.edge())
+                (bounds, ink.foreground, ink.controls)
             }
             _ => unreachable!(),
         };
         let scale = window.scale_factor();
-        assert_ne!(
-            foreground, accent,
-            "the plate oracle needs distinct colour roles"
-        );
         let quads = window.painted_quads();
         let matches = |quad: &gpui::Quad, bounds: Bounds<Pixels>| {
             let near =
@@ -56,24 +50,43 @@ fn cursor_paint(
                 && near(quad.bounds.size.width.0, bounds.size.width)
                 && near(quad.bounds.size.height.0, bounds.size.height)
         };
-        let fill: Hsla = if focused { accent } else { foreground }.opacity(0.18);
-        assert!(
-            quads
-                .iter()
-                .any(|quad| matches(quad, bounds) && quad.background.as_solid() == Some(fill)),
-            "{view:?} cursor must paint its focused={focused} plate"
-        );
-        let has_edge = if view == View::Grid {
-            quads.iter().any(|quad| {
-                matches(quad, bounds) && quad.border_color == edge && quad.border_widths.top.0 > 0.
-            })
+        let mut plates = quads
+            .iter()
+            .filter(|quad| matches(quad, bounds))
+            .filter_map(|quad| quad.background.as_solid());
+        if view == View::Grid && !focused {
+            assert!(
+                plates.all(|ink| ink.a == 0.),
+                "inactive cursor should have only its quiet edge"
+            );
         } else {
-            let edge_bounds = Bounds::new(bounds.origin, size(px(2.), bounds.size.height));
-            quads
-                .iter()
-                .any(|quad| matches(quad, edge_bounds) && quad.background.as_solid() == Some(edge))
-        };
-        assert_eq!(has_edge, focused, "{view:?} cursor accent edge");
+            let fill = if view == View::Grid {
+                foreground.opacity(crate::controls::ROW_HOVER)
+            } else {
+                crate::controls::cursor_wash(foreground, focused)
+            };
+            assert!(
+                plates.any(|ink| ink == fill),
+                "{view:?} cursor must paint its focused={focused} plate"
+            );
+        }
+        let edge = if focused { colors.focus } else { colors.quiet };
+        let left = window.pixel_snap(bounds.left());
+        let edge_bounds = Bounds::new(
+            point(left, bounds.top()),
+            size(
+                window.pixel_snap(bounds.left() + px(2.)) - left,
+                bounds.size.height,
+            ),
+        );
+        assert!(
+            quads.iter().any(|quad| {
+                matches(quad, edge_bounds)
+                    && quad.background.as_solid() == Some(edge)
+                    && quad.border_widths.top.0 == 0.
+            }),
+            "{view:?} cursor edge focused={focused}"
+        );
     });
 }
 
@@ -135,4 +148,32 @@ fn uishlist_cursor_focus_grid_paints_menu_settings_and_rail_handoffs() {
 #[test]
 fn uishlist_cursor_focus_columns_paints_menu_settings_and_rail_handoffs() {
     focus_handoffs(View::Columns);
+}
+
+#[test]
+fn columns_paints_the_active_cursor_while_navigation_holds_its_rows() {
+    let mut cx = host::context();
+    let (handle, _requests) = host::open(&mut cx, "/srv/a/b/c");
+    host::change(&mut cx, handle, |shell, window, cx| {
+        host::settle(shell, window, cx);
+        shell.mount_rail(cx);
+        shell.set_view(View::Columns, window, cx);
+        window.focus(&shell.focus, cx);
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    cursor_paint(&mut cx, handle, View::Columns, true);
+    host::change(&mut cx, handle, |shell, window, cx| {
+        assert!(shell
+            .step(
+                0,
+                crate::window::navigate::Step::Open("/other".into()),
+                window,
+                cx
+            )
+            .unwrap());
+        assert!(shell.pane(0).unwrap().swap.holding);
+    });
+    cx.run_until_parked();
+    cursor_paint(&mut cx, handle, View::Columns, true);
 }

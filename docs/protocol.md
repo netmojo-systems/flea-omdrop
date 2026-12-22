@@ -61,7 +61,8 @@ Example: `{"c":"list","path":"/home/user","first":350,"hidden":false}`
 
 Scans `path` (phase 1: names and the directory bit only), applies ordering, and
 answers a `listed` line followed immediately by a `rows` line
-covering rows `0..first`, or the window `select` below moves onto its row. A `path` that fails to scan answers a single `error` line
+covering rows `0..first`, or the window `select` below moves onto its row. The initial
+`rows` may carry complete folder sizes in `z`. A `path` that fails to scan answers a single `error` line
 instead and leaves the previously listed directory in place: a failed `list` cannot
 mix a new `path` with the old listing. A missing `path` defaults to the empty string,
 a missing `first` defaults to `0`.
@@ -416,9 +417,12 @@ requests only windows needed for the displayed matches and refills its viewport 
 `{"c":"sort","by":"<string>","desc":<bool>,"foldersFirst":<bool>,"groupByKind":<bool>,"hiddenLast":<bool>}`
 
 Example: `{"c":"sort","by":"size","desc":true}`
-The TUI retains creation-time, extension and random orders for the running session
-and navigation, without writing them into the shared four-sort settings schema.
-Re-sorts the current listing by `by` and answers a `listed` line. The orders are:
+The GUI persists `"name"`, `"size"`, `"date"` (`mtime`), `"created"` (`btime`), and `"kind"` in
+the shared settings schema (`sort` and `folderSorts`). The TUI retains `"btime"`, `"extension"`,
+and `"random"` for the running session without overwriting the shared sort preference.
+Re-sorts the current listing by `by` and answers a `listed` line. `"date"` aliases `"mtime"`,
+and `"created"` aliases `"btime"`; `peek` accepts `"btime"` and refuses both
+aliases. The orders are:
 
 - `"btime"` requests optional Linux `statx(STATX_BTIME)` for each entry without
   following symlinks. The returned mask must include `STATX_BTIME`. Unsupported,
@@ -433,8 +437,8 @@ Re-sorts the current listing by `by` and answers a `listed` line. The orders are
   `read:0.0`. Existing anchors and listing-generation replacement still apply.
 
 - `"name"` works on phase-1 data alone: `read` is `0.0` and `sort` is the sort.
-- `"size"` and `"mtime"` pay the metadata pass first, one `lstat` per row of the whole
-  listing split across the cores, then sort. A size sort reuses fresh watched sizes and worker
+- `"size"`, `"mtime"` and `"btime"` pay the metadata pass first, one no-follow stat per row of the
+  whole listing split across the cores, then sort. A size sort reuses fresh watched sizes and worker
   floors from the current listing. Optional `"settle":true` lets a silent size correction also
   reuse complete worker answers that could not be watched. These answers remain unwatched.
   Explicit user sorts omit `settle`. Workers pull the remaining folders
@@ -980,12 +984,16 @@ per row that names a directory. **This is the only thing that ever walks a direc
 for size**, the same rule `thumb` follows for thumbnails: a row no client named is never
 walked. A row that is not a directory, or past the end of the listing, is skipped in silence.
 
-One persistent background worker walks one directory at a time. The event loop remains
-available for navigation while a walk runs. A list, sort or `dirsizecancel` invalidates
-unfinished size work using a generation counter. Canceled or stale replies cannot populate
-the current listing's cache. Cancellation and the 2000 ms deadline are checked between
-filesystem calls; a blocked filesystem call may delay further sizes but never holds up the
-navigation event loop. No replacement worker is spawned while the old one is still busy.
+A background pool walks visible folders in parallel. Up to eight slots serve ordinary row
+walks, with reserved slots for new mounts or replacements. Each mount has a smaller
+allowance, down to one walk at a time on FUSE and network mounts. Navigation
+continues while the pool runs. A list, sort or full `dirsizecancel` cancels all unfinished rows.
+Each walk has its own reply identity, so a canceled or stale completion cannot populate the
+current listing. Cancellation and the 2000 ms deadline are checked between entries and filesystem
+calls. If a walk remains blocked past the deadline and a 1000 ms grace period, the pool can retire
+it and answer the still-requested row with a partial size. Other mounts keep their pending walks
+and have reserved capacity for replacements. The blocked mount stays skipped for at least 60
+seconds and until all its retired walks finish.
 A row already answered for the current listing answers again from its cache; a row already
 queued or running costs nothing extra.
 
@@ -1011,7 +1019,7 @@ visible and not already known.
 
 `{"c":"dirsizecancel"}`
 
-Drops every directory row still queued and cancels the running walk cooperatively. An optional
+Drops every directory row still queued and cancels running walks cooperatively. An optional
 non-empty `rows` array cancels only those rows, leaving pending walks for directories still in
 the viewport running. For example, `{"c":"dirsizecancel","listing":7,"rows":[4,9]}` drops only
 rows 4 and 9. Missing or empty `rows` retains the full-cancellation behavior. A row already
@@ -1580,20 +1588,29 @@ Rows without this lstat identity use an asynchronous menu snapshot before the ed
 commit with that snapshot's `menuId`. Virtual plugin places retain their provider's operation
 contract because their rows have no filesystem inode. Older callers may omit both fields.
 
-Renames one file within its own directory and answers one `renamed` line. `to` is a bare name, not a
+Renames one item within its own directory and answers one `renamed` line. `to` is a bare name, not a
 path: an empty `to`, `.`, `..`, or anything containing `/` or an interior NUL is refused with an `error`
 line before any syscall runs, because a separator would move the file out of its own directory.
 
-**The rename refuses to overwrite.** It runs `renameat2` with `RENAME_NOREPLACE` rather than
-`rename(2)`, which on Unix silently replaces the target; for a file manager that is unrecoverable data
-loss, and the check-then-rename alternative leaves a window in which another process can create the
-target. Renaming a file to the name it already has is not an error and is not work: it answers `ok` and
-records nothing to undo.
+The ordinary rename uses `renameat2` with `RENAME_NOREPLACE` to refuse an occupied name atomically.
+Renaming a file to the name it already has answers `ok` and records nothing to undo.
 
-**A rename that cannot prove the source survived whole answers `rename-kept`.** Measured mounts that cannot serve
-`RENAME_NOREPLACE` include `fuse.rclone` directories and `fuse.megafs` paths, which answer `EINVAL`, and a path under a
-`/run/user/*/gvfs/dav:` WebDAV mount answers `EIO`. On those, the backend builds the new name through the same exclusive copy primitives every
-other write uses and removes the source only once that copy is complete. The copy is taken back only on proof the source
+When `fuse.rclone` or `fuse.megafs` rejects `RENAME_NOREPLACE` with `EINVAL` or `EOPNOTSUPP`, Flea
+first refuses a directory moving into its own resolved subtree with `EINVAL` so it never enters copy
+fallback, then checks the destination with `symlink_metadata`. An occupied name, including a dangling
+symlink, or a lookup error other than `NotFound` stops the operation. If the name is absent, a file
+tries `link(2)` first (falling through when linking is unsupported) and Flea tries plain `rename` so
+the remote can move the item in place (server-side `DirMove` on rclone or native move on MEGAcmd).
+The check and rename are separate calls, so a concurrent create or stale remote cache can still let
+the rename replace a target (accepted trade-off for both `fuse.rclone` and `fuse.megafs` to avoid
+downloading and re-uploading multi-GB trees). If plain rename returns `EINVAL`, `ENOSYS`, or
+`EOPNOTSUPP` on a `fuse.rclone` directory, or `EINVAL` on a `fuse.megafs` item, the move falls back
+to copying. A rename failure of `EXDEV` also uses the copy path. GVFS WebDAV's `EIO` still goes
+directly to copying.
+
+**A copy-fallback rename that cannot prove the source survived whole answers `rename-kept`.**
+The backend builds the new name with exclusive copy primitives and removes the source only
+once the copy is complete. The copy is taken back only on proof the source
 survived whole: a source that still stats as anything but a directory after the failed removal, since
 `remove_file` removes every other kind with one unlink that either takes effect or does not. That answers a plain `rename`
 error, and so does a failure to take the copy back, in which case the copy stays under the new name
@@ -2113,34 +2130,43 @@ folder). For `validate`, supply `"source"` as an absolute folder path; it neithe
 Settings > Plugins and `flea plugin <verb>` use the management operations. Requests are answered on their own
 threads, so a clone, a pull or a start check does not hold the loop. `list` answers one `plugins` line. The management
 operations `enable`, `disable`, `set`, `add`, `update`, `remove` and `validate` answer one `pluginop` line and then
-the `plugins` listing they left, both carrying the request's `id`. Management changes run one at a time. A `runtime`
+the `plugins` listing they left, both carrying the request's `id`. Management changes are serialized per plugin ID. A `runtime`
 request instead answers one terminal `pluginruntime` line, optionally preceded by `pluginprogress` lines; it does
 not append a `pluginop` line or a `plugins` listing.
 
-The listing names the five built-ins first (Shelf, LocalSend, Tailscale, Dropbox, AirDrop), then every folder under
-`$XDG_CONFIG_HOME/flea/plugins/` whose name does not start with a dot, in name order. Each plugin carries its
-manifest's facts, `enabled`, `source` (`builtin`, `git` with the origin in the plugin's own `.git` folder, `folder`
-with the folder it was added from, or empty), its `schema` in the manifest's own shape and its `settings` clamped to that schema. The Shelf also carries
+The listing names the built-ins first, followed by user plugins under `$XDG_CONFIG_HOME/flea/plugins/` and
+bundled plugins from `../share/flea/plugins/` relative to the executable's directory. The bundled directory
+falls back to `/usr/share/flea/plugins/`, and a non-empty `FLEA_BUNDLED_PLUGINS_DIR` overrides both paths.
+Each directory is scanned in name order, skipping dot folders. A user copy takes precedence over a bundled
+copy with the same manifest id. Each listing entry includes an opaque `identity`. Clients can echo it as
+`expectedIdentity` on `enable`, `disable`, `set`, `remove` and `update`. If the active copy changed or disappeared, the
+request returns `busy` followed by the refreshed listing. Requests without the field resolve the current copy.
+Each plugin carries its manifest's facts, `enabled`, `source` (`builtin`,
+`bundled`, `git` with the origin in its own `.git` folder, `folder` with the folder it was added from, or empty),
+its `schema` in the manifest's own shape and its `settings` clamped to that schema. The Shelf also carries
 `shelf`, the ui.json shelf group and its pins. `failure` names why an enabled plugin cannot run, or why a folder is
 not a plugin, as a code with one `detail`; it is empty otherwise.
 
 The Shelf's switch is `shelf.enabled`, and a change of it installs or removes the bar plugin as `--ui-state` does. Every
 other switch and setting lives in ui.json's `plugins` map, and `set` stores the value clamped. `add` copies or clones
-into a dot folder first and renames it into place only when its manifest is valid and its id is free, so a failed add
-leaves nothing; an added plugin arrives disabled. A folder add copies regular files and folders only, skips every dot
+into a dot folder first and renames it into place only when its manifest is valid and its id is neither reserved for
+a built-in nor already present in the user store. An added plugin arrives disabled and can shadow a bundled copy. A folder add copies regular files and folders only, skips every dot
 entry (`.git` included), and refuses a tree past 4096 entries or 64 MB with `write` before anything is written; each
 file opens without following a link and without blocking, and anything but a regular file refuses the add. A Git add
 checks its clone against the same 4096 entries and 64 MB, counting every tracked entry, dot entries included, and
 setting aside only the clone's own top-level `.git`; past either it refuses with `write` before the clone moves into
-place. The listing reads a Git plugin's `.git/config` only as a regular file of at most 64 KiB, and `update` lists it
-through Git under a ten second deadline. A folder add records its folder in `.sources/<id>` under the plugins folder, never inside the
+place. The listing reads a Git plugin's `.git/config` only as a regular file of at most 64 KiB. During `update`,
+Git checks the config under a ten second deadline. A folder add records its folder in `.sources/<id>` under the plugins folder, never inside the
 plugin; the listing reads that record only as a regular file of at most 4 KiB, and `remove` deletes it.
 `enable` saves the switch and then sends the plugin's executable `hello`; the five second deadline starts before
 `hello` is written, and no `ready` within it records `start` until the plugin is switched off, updated or starts.
-`update` is `git pull --ff-only` and reaches only a plugin added from Git. Every Git call runs without system or user
+`update` runs `git fetch` in the installed Git checkout, validates the fetched manifest and payload, and checks that
+the plugin id is unchanged before an in-place `git merge --ff-only`. After a successful fetch it retries startup
+for an enabled plugin even when the checkout is already current. Every Git call runs without system or user
 config, hooks or fsmonitor, and `update` refuses with `git` a plugin whose `.git` is not a plain folder or whose config
 holds anything a clone does not write (`core.worktree`, `core.hooksPath` and `core.fsmonitor` among them).
-`remove` deletes the plugin's folder and its settings; a built-in refuses `remove` and `update` with `builtin`.
+`remove` deletes the user plugin's folder and settings, revealing any bundled copy with the same id disabled and with default settings.
+Built-in and bundled plugins refuse `remove` and `update` with `builtin`.
 
 ### plugins runtime
 
@@ -2213,15 +2239,17 @@ the manifest's schema, and `kinds` contains its declared kinds. The startup dead
 response may omit `protocolVersion`; if present, it must be the number `1`.
 
 A lasting session handles one call at a time. A concurrent ordinary request is refused with `busy` rather than
-queued. If the host's `ready` check collides with an active call, its refusal instead uses `start`.
+queued. If the host's `ready` check collides with an active call, it also returns `busy`.
 Previewer-only plugins do not accept runtime `settings` calls; their fresh startup hello supplies settings.
-Ordinary lasting-session requests have a 30-second deadline. The subprocess is stopped after 30 seconds idle; a
-later request starts a new subprocess. Previewers instead run once per request in the thumbnail sandbox, with a
-10-second response deadline after readiness.
+Ordinary lasting-session requests have a 30-second deadline. For `copy`, `move`, `delete`, `send` and `run`,
+each valid progress line renews the 30-second deadline, up to one hour from the start of the operation.
+After 30 seconds idle the subprocess stops. A later request starts a new subprocess. Previewers run once per
+request in the thumbnail sandbox, with a 10-second response deadline after readiness.
 
-Subprocess messages are limited to 65,536 bytes, result arrays to 256 rows, and progress to 128 messages and
-1,048,576 aggregate bytes per request. These are subprocess message limits, not the size of a terminal backend
-envelope that also contains retained progress. Required row strings and `op`, error `message`, progress `message`
+Subprocess messages are limited to 65,536 bytes except for `list` replies, which allow 4 MiB and 10,000 entries
+within the [listing complexity limit](../PLUGINS.md#5-runtime-protocol). The `targets` and `section` replies allow 256 rows each.
+Progress is limited to 8,192 messages and 32 MiB of JSON bytes per request. These limits exclude newlines and
+apply before the backend adds its envelope. Required row strings and `op`, error `message`, progress `message`
 and preview `png` strings are at most 4,096 bytes and contain no NUL. Row identities (`id`, or `name` for entries)
 must be nonempty and unique within an answer. Entry names additionally cannot be `.`, `..` or contain `/`.
 Preview `text` is bounded by the message size rather than the 4,096-byte string limit.
@@ -2320,8 +2348,8 @@ Example: `{"t":"listed","n":100000,"read":26.400,"sort":2.500,"v":56,"w":true,"p
 `n` is the row count. `read` and `sort` are milliseconds, formatted to three decimal
 places (`{:.3}`). Sent after a successful `list` and after a successful `sort`. `read` is
 the scan plus any requested metadata pass after `list`, the metadata pass after a
-`sort` by `size` or `mtime` (including its `date` alias), and `0.0` after a `sort` by
-`name` or `kind`, which needs no metadata pass.
+`sort` by `size`, `mtime` or `btime` (including the `date` and `created` aliases), and `0.0` after a `sort` by
+`name`, `kind`, `extension` or `random`, which needs no metadata pass.
 
 `v` is the listing directory's own filesystem id, sent once here rather than on every row because
 every file in the directory shares it. A client compares it against the `v` of the directory row
@@ -2343,6 +2371,11 @@ A first listing and a navigation carry no `changed`, and a client reads a missin
 
 ### rows
 
+The initial `rows` from a normal listing, and search rows, can carry a top-level
+`"z":[[<row>,<bytes>],...]` field. Each pair carries a complete recursive folder size
+for an absolute row index in this window. Pairs are in row order. When no complete
+sizes are available for the window, the field is omitted.
+
 Local lstat rows include optional `source` as `device:inode:file-type` for inline rename. These are
 decimal integers in a string, preserving full inode precision. Cached GIO rows omit it and use an
 on-demand selection snapshot instead. The field does not require an additional stat.
@@ -2356,10 +2389,10 @@ a creation-time fact report null. TUI Creation
 detail displays a localized date or the localized unavailable value. Properties'
 single-item `menuaction` payload carries the same optional value as `birth`.
 
-`{"t":"rows","start":<uint>,"rows":[{"n":<string>,"d":<bool>,"s":<uint>,"m":<int>,"p":<uint>,"i":<string>,"t":<bool>,"k":<uint>[,"l":<string>][,"v":<uint>][,"tg":[<string>,...]][,"a":true][,"x":false]},...],"kinds":[<string>,...],"ms":<float>,"listing":<uint>}`
+`{"t":"rows","start":<uint>,"rows":[{"n":<string>,"d":<bool>,"s":<uint>,"m":<int>,"b":<int|null>,"p":<uint>,"i":<string>,"t":<bool>,"k":<uint>[,"l":<string>][,"v":<uint>][,"tg":[<string>,...]][,"a":true][,"x":false]},...],"kinds":[<string>,...],"ms":<float>,"listing":<uint>}`
 
 Example:
-`{"t":"rows","start":0,"rows":[{"n":"say \"hi\".txt","d":false,"s":12,"m":1787790423,"p":33188,"i":"text-x-generic","t":false,"k":0},{"n":"photos","d":true,"s":4096,"m":1787790424,"p":16877,"i":"folder","t":false,"k":1,"v":56}],"kinds":["Plain text document","Folder"],"ms":1.250,"listing":1}`
+`{"t":"rows","start":0,"rows":[{"n":"say \"hi\".txt","d":false,"s":12,"m":1787790423,"b":1787790401,"p":33188,"i":"text-x-generic","t":false,"k":0},{"n":"photos","d":true,"s":4096,"m":1787790424,"b":null,"p":16877,"i":"folder","t":false,"k":1,"v":56}],"kinds":["Plain text document","Folder"],"ms":1.250,"listing":1}`
 
 `start` echoes the requested start, clamped to the listing's length: a `window`
 whose `start` lands past the end of the listing answers with `start` equal to the
@@ -3189,8 +3222,8 @@ runs, before its terminal `pluginruntime` reply. Clients should correlate events
 
 The terminal outcome of one runtime request. The envelope always includes `t`, `id`, `plugin`, `ok`, `message`,
 `progress`, `code` and `error`. `id` and `plugin` identify the outer request. On success, `ok` is true, `message`
-contains the result object, and `code` and `error` are empty strings. `progress` holds the accepted progress objects
-in order, including objects already sent through `pluginprogress`. Do not apply them twice.
+contains the result object, and `code` and `error` are empty strings. `progress` is empty or holds only
+the latest accepted update. Read `pluginprogress` for the full stream and avoid applying the last update twice.
 
 For example, this send emits the progress line above and then the terminal line below:
 
@@ -3200,8 +3233,8 @@ For example, this send emits the progress line above and then the terminal line 
 ```
 
 A plugin's `error` result is an operation failure: `ok` is false, `code` is `operation`, `error` is the plugin's
-message string, and the original error object remains in `message`. Accepted progress is retained. This result
-does not itself mark the plugin failed.
+message string, and the original error object remains in `message`. The latest accepted progress update is retained.
+This result does not itself mark the plugin failed.
 
 ```json
 {"t":"pluginruntime","id":45,"plugin":"example.send-target","ok":false,"message":{"op":"error","message":"Choose the ready receiver and at least one file."},"progress":[],"code":"operation","error":"Choose the ready receiver and at least one file."}
@@ -3358,7 +3391,7 @@ plus `hidden` plus `hiddenLast` plus `first` can, which is all the correlation a
 so no request id has to be threaded through. A client that ignores the fields reads the line exactly
 as it did before. A `peeked` line echoes `by` and `desc` only when its request carried `by`, so a column re-asked after its folder's remembered order changed tells a reply sorted under the old order from the one it waits for, and a request without `by` gets the line it always got. A `peek` request carries optional `hiddenLast`, `false` unless `true`: with
 it on the peek sorts dotfiles last the way the listing does, so the columns beside a hidden-last
-listing draw the same order instead of today's dotfiles-first one. A `peek` request carries optional `by` (name, size or mtime) and `desc`, sent only by the columns view for a folder with its own remembered order while remembering is on; absent is name order, a key the wire never defined answers the same `"where":"sort"` error a `sort` does and no `peeked`, and only size and mtime pay a stat per entry. A `peek` request carries optional `watch`,
+listing draw the same order instead of today's dotfiles-first one. A `peek` request carries optional `by` (name, size, mtime or btime) and `desc`, sent only by the columns view for a folder with its own remembered order while remembering is on; absent is name order, a key the wire never defined, and the `sort` aliases `created` and `date`, answer the same `"where":"sort"` error a `sort` does and no `peeked`, and only size, mtime and btime pay a stat per entry. A `peek` request carries optional `watch`,
 `false` unless `true`, and `keep`, a list of paths: the columns view sets both so the backend arms a watch on that
 directory, see "A column's directory is watched too" above; the `peeked` reply is the same either way. A `peeked` line also carries `v`, the directory's device, and `w`, whether it can be written, the
 same two fields a `listed` line carries, read once per peek so a drag from a column takes the verb a drag from the
@@ -3461,94 +3494,32 @@ MIME patterns match the entire MIME string and accept literal characters, `*`, a
 
 Executable regular files directly under `$XDG_CONFIG_HOME/flea/scripts` remain Actions entries, with ids `script:<filename>` and labels omitting the final extension. They retain the existing Run script contract: one invocation receives all selected absolute paths. The Actions switch retains the `runScript` id in `menu.hidden` and remains hidden by default. No `src/uischema.rs` defaults change.
 
-## AirDrop sends (0.4.1)
+## AirDrop sends
 
-`{"c":"airdrop","op":"send","id":1,"peer":"86:08:04:8a:2b:f4","name":"Jane's iPhone","paths":["/home/u/a.png"]}` sends
-the files to one AirDrop device by its handle, since two devices can share a name, as a `send` job headed by `name` (the
-handle when `name` is absent or empty). A device's handle comes from its `owly browse` row
-(`<id> "<name>" ([<address>]:<port>)`): the AWDL MAC encoded in its EUI-64 link-local `<address>`. Flea
-omits rows on ports other than 8770, rows without an encoded MAC, and rows whose `<id>` is itself a MAC that disagrees with
-the address. The backend runs
-`owly send --mac=<peer> -- <paths>`, which knocks only the device's own link-local address on port 8770, so the device
-is still reached once its mDNS goes quiet, and no other device can take the files by naming itself like the handle
-(`owly send --to` would match a name too). A receiver that listens only on another port, such as `owly receive`'s default 8771, is not reached, so Flea's own
-receiver listens on 8770 as Apple devices do and another Flea reaches it; a host firewall has to let TCP 8770 in from
-`fe80::/10` on `awdl0` (owly's own guide names 8771, its default). A `peer` that is not a MAC is answered `stale`
-without running owly. The backend turns owly's `<sent> / <total> bytes` progress into job progress, and kills it on
-`{"c":"jobs","op":"cancel","id":<job>}`. It answers one line when the job ends:
+`{"c":"airdrop","op":"send","id":1,"peer":"86:08:04:8a:2b:f4","name":"Jane's iPhone","paths":["/home/u/a.png"]}`
+starts a send job. The displayed name labels the job. The discovered AWDL MAC selects the device.
+The backend invokes `flea-airdrop send --json --to <peer> -- <paths>` and maps `progress` events
+to the job's byte counters. It rejects malformed or stale handles before spawning the CLI.
+A MAC selector matches the recipient's link-local address. The receiver listens on TCP 8770
+on `awdl0`.
 
-`{"t":"airdropsent","id":1,"ok":true,"code":"delivered","reason":""}`
+The job answers `{"t":"airdropsent","id":1,"ok":true,"code":"delivered","reason":""}`. Other
+codes include `declined`, `cancelled`, `timeout`, `no_radio`, `no_peer`, `contacts_rejected`,
+`failed`, `missing`, and `stale`. The job sends SIGTERM on cancellation so the CLI can release
+its lease, then tears down its private process group.
 
-`code` is `delivered`, `declined` (the device refused), `failed` (with owly's own `reason`), `cancelled`, `missing`
-(neither owly nor `omdrop` is on PATH) or `stale` (a path is gone, or `peer` is not a MAC under owly). The window owns the radio, the receiver and discovery: it runs
-`owly doctor --json`, `owly radio up --for 600`, `owly receive --dir <folder> --port 8770` and `owly browse` itself, and the
-backend's `providers` facts name `owly`'s path. The machine has one radio: the window that turns it on holds an
-exclusive lock on `$XDG_RUNTIME_DIR/flea/airdrop.lock` (with `FLEA_AIRDROP_DIR` set, the three files sit directly in that
-directory) and writes `airdrop.state` beside it, three lines: its token, `starting` or `on`, and the card. Every other
-window reads that state, browses and sends over it, and asks the owner to stop by writing the owner's token to
-`airdrop.stop`, which the owner checks once a second. A window reads the state, asks a stop, withdraws one, takes the
-lock and writes or removes its own state off its own thread on the background executor, each after the one it asked
-before; the look before a Receiving On takes the lock when no radio is up, and gives it back if that On does not start
-the radio. A read that a later Receiving choice
-overtook never lands: a Receiving On waiting for it is dropped, the once-a-second look waits for its next second, and
-a menu or Settings look is taken again. A Receiving Off while an On waits asks the stop again, a shut menu drops a menu
-open still waiting for its read, and a stop asked just before the window closes, Flea quits or Flea is ended by
-SIGTERM, SIGINT or SIGHUP is still written, Flea waiting up to 1 s for it as it exits. The owner's withdrawal removes
-the state before releasing the lock; the lock stays held until the stopped radio has exited, and a Receiving On asked
-meanwhile starts once it has, under the same lock. When the receiver or the
-radio exits, the window takes both down and says owly's reason unless the ten minutes ran out. A window that closes, a
-quit, and a Flea ended by SIGTERM, SIGINT or SIGHUP (each one still at its default action when the first owly run
-started, the first stop was asked or Receiving was first set to On, whichever came first) send
-SIGTERM to every owly run and wait up to 5 s for them to exit, which gives Wi-Fi back. The receiver asks
-`accept? [y/N]` for each incoming request; the window answers it from a notification with Accept and Decline buttons,
-and anything but Accept within 12 s declines; the window then closes that notification by its id. The footer names
-each file the receiver saved (several within 2 s as one count) and each link it was sent (shown, never opened), and
-says when a transfer failed or the sender withdrew its request. [owly](https://github.com/t4t5/owly) is MIT, by
-Tristan (t4t5).
+The backend's `providers.airdrop` capability reports the path of the bundled CLI. Flea searches
+beside its executable first, then checks PATH and the standard system binary directories. The CLI
+uses the `com.thisisgm.flea.AirDrop` system bus service and reports readiness through
+`flea-airdrop doctor --json`. `status --json` supplies receive state, the advertised name, audience
+and folders. `config set --dir <folder> --audience <everyone|contacts> --json` persists settings.
 
-When owly is not on PATH and `omdrop` is, the same request and reply run over
-[Omdrop](https://github.com/netmojo-systems/omdrop-plugin) (MIT, by Brent Kearney). `peer` is then the device address
-`omdrop peers -n --json --stream` printed, and the backend runs `setsid -w omdrop send --to=<peer> -- <paths>` with stdout
-discarded: exit 0 is `delivered`, the stderr line `They declined it.` is `declined`, and anything else is `failed` with
-Omdrop's last stderr sentence as its `reason`. The job reads stderr without blocking and at most 64 KiB a turn, so a writer that never stops cannot hold off a cancel;
-once the send ends it reads on until the pipe closes or 3 s pass, then closes it, keeping every line read. A cancel sends SIGTERM first, so Omdrop can
-stop its sender's process group, and pass the cancel to an `omdrop on` it began, which undoes its own start; as soon as Omdrop
-exits, or after 150 s, twice the radio teardown that undo waits for, every process left in the send's session gets SIGKILL, so a sender Omdrop started before it could handle the signal stops too. `omdrop` itself stays unreaped until
-then, so the session it leads can't be another's.
-
-Omdrop owns its radio, receiver, audience and download folder. The window runs `omdrop status --json` on each menu or
-page open and keeps its `visible` (discovery and sending) apart from `receiving` (the Receiving row) and `visibility`
-(the row's Everyone or Contacts Only label). It runs `setsid -w omdrop on` for Turn On AirDrop or Receiving set on while
-no receiver runs, even with the radio up; `omdrop off` for Receiving set to Off, which a running receiver allows even
-when Omdrop is not ready; and `omdrop dir <folder>` for Save received files to, whose refusal says Omdrop's reason. One runs at a time, even across a switch of omdrop and back: a folder chosen
-while one runs waits, the latest replacing any earlier one, and runs when it returns; a replaced omdrop drops the folder
-queued for it, and a completion counts only for the run current then. No status is asked while one runs, one asked before is dropped, and exactly
-one is asked once the last returns; a folder chosen while owly ran AirDrop is never sent to Omdrop, nor the reverse. One `on` or `off` runs at a
-time in a window, and Omdrop serializes those of several windows itself. Flea never signals them: they are held in no
-slot, so no Off, closed window, quit or signal reaches them. Starting one drops any status request already out; when it ends, a failure says Omdrop's
-reason, and only a fresh status, not the exit code, sets the radio and the receiver, since `omdrop on` can exit 0 after
-an off stopped its start. Receiving shows on until that status arrives, and Receiving set to Off while Flea's `on` runs or awaits that status is
-carried out once it says the receiver is up; an Off chosen once `on` has returned asks that status at once, and
-choosing on again withdraws the Off and asks it too. A status run that fails or prints no JSON
-is not an answer: the receiver, folder and name keep their last confirmed values, but the adapter reads not ready; while
-Flea's `on` or `off` awaits its confirming status, the status is asked again 2 s later, up to 5 times in a row, and a
-retry still waiting is dropped once another status is asked, on is chosen again, a folder is chosen or another omdrop
-takes over. After the fifth, an Off queued during `on` runs `omdrop off` without an answer; otherwise the window stays
-unconfirmed, with the adapter not ready, until a menu open, Settings, a Receiving choice or a folder change asks again. A device lookup starts once that status shows
-the radio up after Flea's `on`, or when a menu opens with Omdrop on; a closed menu lets a running lookup finish and does
-not start another, and one that ends within 5 s waits for a later menu open. Omdrop coordinates its own radio across
-windows and programs, so under Omdrop no window takes `airdrop.lock` or writes `airdrop.state`; each reads Omdrop's
-status. A switched-off plugin, a closed window, a quit or a Flea ended by a signal stops that window's lookup and leaves
-Omdrop as it was; a switched-off plugin starts no lookup again, from a menu or from a status or `on` that ends later,
-until it is switched back on. When owly appears or leaves PATH, or `omdrop` moves, the stack that no longer runs
-AirDrop is retired: its lookup and the window's owly runs stop as Off stops them, owly's lock goes back only once its
-radio has exited, another window's owly radio is left alone, and nothing either stack had already asked lands after.
-An Off chosen during Flea's `omdrop on` is the exception: when Omdrop is retired with it still queued, Flea runs that
-omdrop's `off` once, which also ends a start still running; nothing it says lands on the stack that took over,
-but a refusal is said in the footer with Omdrop's reason. `omdrop dir` runs under
-`timeout --signal=KILL 30`, so a hung one fails like a refused one and the next folder choice runs.
-Owly's and Omdrop's sends share one request numbering per window, so each reply finds the device it was sent to. The `providers` facts carry `omdrop` beside `owly`, each path in exact text so a PATH directory that is not UTF-8 still
-runs; owly wins when both are installed.
+The window starts `radio up --json --for 600`, starts `receive --json --dir <folder> --audience
+<everyone|contacts>` when the radio reports `ready`, and browses with `browse --json --seconds 30`
+while the menu is open. A receive `request` carries an ID, sender and offered items. Flea sends
+`{"id":7,"accept":true}` on stdin only after the user accepts the notification. It declines after
+12 seconds, before the receiver's approval window ends. Flea shows received file names and URLs,
+and reports failures and withdrawn requests. Received URLs stay in the status message.
 
 ## Checked rclone sends (0.4.0)
 

@@ -16,6 +16,7 @@ pub struct Words {
     pub password_hint: String,
     pub nfs_hint: String,
     pub mounts_as: String,
+    pub discover: String,
     pub cancel: String,
     pub connect: String,
     pub retry: String,
@@ -23,8 +24,6 @@ pub struct Words {
     pub saving: String,
     pub close: String,
     pub tls: String,
-    pub dropbox: String,
-    pub install: String,
 }
 
 impl Words {
@@ -64,6 +63,7 @@ impl Words {
             password_hint: tr("network.password_hint"),
             nfs_hint: tr("network.nfs_hint"),
             mounts_as: tr("network.mounts_as"),
+            discover: tr("network.discover_nearby"),
             cancel: tr("network.cancel"),
             connect: tr("network.connect"),
             retry: tr("network.retry"),
@@ -71,8 +71,6 @@ impl Words {
             saving: tr("network.saving"),
             close: tr("network.close"),
             tls: tr("network.tls"),
-            dropbox: heading("network.dropbox"),
-            install: tr("network.install_dropbox"),
         }
     }
 }

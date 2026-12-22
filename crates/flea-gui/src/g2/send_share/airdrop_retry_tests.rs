@@ -3,6 +3,7 @@ use super::super::airdrop_omdrop::Omdrop;
 use super::super::airdrop_run::Origin;
 use super::*;
 use gpui::Entity;
+use std::path::Path;
 
 // A stand-in omdrop logging each argv; its status prints `status.json` beside it, and fails while there is none.
 fn omdrop_with_status(tag: &str) -> (StandInDir, String) {
@@ -56,8 +57,8 @@ fn off_waiting_on_a_failed_status(
     settle(cx, 300);
     std::fs::remove_file(root.join("status.json")).unwrap();
     shell.update_in(cx, |shell, window, cx| {
-        shell.airdrop_receiving(true, "/tmp", window, cx);
-        shell.airdrop_receiving(false, "/tmp", window, cx);
+        shell.airdrop_receiving("everyone", "/tmp", window, cx);
+        shell.airdrop_receiving("off", "/tmp", window, cx);
     });
     settle(cx, 500);
     assert_eq!(
@@ -132,7 +133,7 @@ fn on_chosen_again_asks_one_status_at_once_and_the_armed_retry_nothing(cx: &mut 
     let (shell, cx) = window(cx);
     let root = off_waiting_on_a_failed_status("retry-on", &shell, cx);
     shell.update_in(cx, |shell, window, cx| {
-        shell.airdrop_receiving(true, "/tmp", window, cx)
+        shell.airdrop_receiving("everyone", "/tmp", window, cx)
     });
     std::fs::write(root.join("status.json"), OFF).unwrap();
     settle(cx, 300);
@@ -155,13 +156,13 @@ fn an_off_chosen_after_the_confirming_status_failed_runs_without_waiting(cx: &mu
     settle(cx, 300);
     std::fs::remove_file(root.join("status.json")).unwrap();
     shell.update_in(cx, |shell, window, cx| {
-        shell.airdrop_receiving(true, "/tmp", window, cx)
+        shell.airdrop_receiving("everyone", "/tmp", window, cx)
     });
     settle(cx, 500);
     assert_eq!((ran(&root, "on"), ran(&root, "status")), (1, 2));
     std::fs::write(root.join("status.json"), ON).unwrap();
     shell.update_in(cx, |shell, window, cx| {
-        shell.airdrop_receiving(false, "/tmp", window, cx)
+        shell.airdrop_receiving("off", "/tmp", window, cx)
     });
     settle(cx, 500);
     let (status, off) = (ran(&root, "status"), ran(&root, "off"));
@@ -226,9 +227,9 @@ fn off_queued_then_owly_takes_over(
     });
     settle(cx, 300);
     shell.update_in(cx, |shell, window, cx| {
-        shell.airdrop_receiving(true, "/tmp", window, cx);
-        shell.airdrop_receiving(false, "/tmp", window, cx);
-        shell.airdrop_tools(("/usr/bin/owly", ""), 0, window, cx);
+        shell.airdrop_receiving("everyone", "/tmp", window, cx);
+        shell.airdrop_receiving("off", "/tmp", window, cx);
+        shell.airdrop_tools(("/usr/bin/flea-airdrop", "", false), 0, window, cx);
     });
     let mut errors = Vec::new();
     let started = Instant::now();
@@ -278,7 +279,9 @@ fn the_omdrop_page_learns_this_machines_name_for_shown_as(cx: &mut TestAppContex
     )
     .unwrap();
     shell.update_in(cx, |shell, window, cx| {
-        shell.airdrop_settings_for(("", &omdrop), window, cx)
+        let side = shell.focus_side;
+        shell.airdrop_tools(("", &omdrop, true), side, window, cx);
+        shell.omdrop_settings_shown(window, cx);
     });
     settle(cx, 500);
     let (active, host) = shell.update(cx, |shell, _| {

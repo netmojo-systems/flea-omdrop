@@ -63,7 +63,7 @@ fn cards() -> Vec<Card<'static>> {
 }
 
 // The 0.4.0 boards draw v0.4.0's shipped hidden list; 0401-menu-inspect-c draws the defaults from its own board.
-const HIDDEN_0_4_0: [&str; 16] = [
+const HIDDEN_0_4_0: [&str; 15] = [
     "delete",
     "openTerminal",
     "placeMenu",
@@ -71,7 +71,6 @@ const HIDDEN_0_4_0: [&str; 16] = [
     "moveto",
     "copyto",
     "properties",
-    "changeIcon",
     "permissions",
     "copyAs",
     "pasteAs",
@@ -101,7 +100,7 @@ fn notes(all_on: bool) -> Context {
         printable: true,
         // Run and Open as Text, rows since v0.3.10, are absent from the boards' every-row captures, so the fixture switches them off.
         hidden: if all_on {
-            effective_hidden(Some(&strings(&["run", "openAsText", "changeIcon"])), false)
+            effective_hidden(Some(&strings(&["run", "openAsText"])), false)
         } else {
             effective_hidden(Some(&strings(&HIDDEN_0_4_0)), false)
         },
@@ -121,7 +120,6 @@ fn notes(all_on: bool) -> Context {
     }
 }
 
-// The board fixtures predate Change Icon; build_tests.rs covers the current default menu.
 fn entries(board: &str) -> (Vec<Entry>, bool, Rect, f32) {
     let (rows, hints) = match board {
         "file-menu" | "menu-row" | "compress-menu" | "lang-de-menu" => {
@@ -132,10 +130,7 @@ fn entries(board: &str) -> (Vec<Entry>, bool, Rect, f32) {
             build_entries(
                 Kind::File,
                 &Context {
-                    hidden: effective_hidden(None, false)
-                        .into_iter()
-                        .chain(["changeIcon".into()])
-                        .collect(),
+                    hidden: effective_hidden(None, false),
                     ..notes(false)
                 },
             ),
@@ -175,9 +170,10 @@ fn entries(board: &str) -> (Vec<Entry>, bool, Rect, f32) {
             ),
             false,
         ),
-        "header-menu" | "header-menu-pointer" | "header-menu-neighbour" => {
-            (header_entries(&strings(&["mode", "kind"]), false), false)
-        }
+        "header-menu" | "header-menu-pointer" | "header-menu-neighbour" => (
+            header_entries(&strings(&["mode", "created", "kind"]), false),
+            false,
+        ),
         "rail-menu" => (place_menu(Some(&[]), false), false),
         _ => (build_entries(Kind::File, &notes(true)), true),
     };
@@ -205,6 +201,7 @@ fn glyph(e: &Entry) -> String {
         (Some(Brand::Dropbox), _) => "brand:dropbox".into(),
         (Some(Brand::LocalSend), _) => "brand:localsend".into(),
         (Some(Brand::AirDrop), _) => "brand:airdrop".into(),
+        (Some(Brand::Flux), _) => "brand:flux".into(),
         (None, Some(_)) => "icon".into(),
         (None, None) => e.glyph.unwrap_or("").into(),
     }
@@ -270,11 +267,11 @@ fn walked(board: &str, rows: &[Entry], view: i32, keep: usize) -> (i32, i32) {
             fit::menu_cut(rows, fit::reveal(rows, keep, 0, view), view, Some(keep))
         }
         "menu-past-fold" => {
-            let last = fit::reveal(rows, index("Delete Permanently\u{2026}"), 0, view);
+            let last = fit::reveal(rows, index("Delete Permanently"), 0, view);
             fit::menu_cut(rows, fit::reveal(rows, keep, last, view), view, Some(keep))
         }
         "menu-past-fold-up" => {
-            let last = fit::reveal(rows, index("Delete Permanently\u{2026}"), 0, view);
+            let last = fit::reveal(rows, index("Delete Permanently"), 0, view);
             let fold = fit::menu_cut(
                 rows,
                 fit::reveal(rows, index("Copy As"), last, view),

@@ -57,7 +57,8 @@ fn gcomp_batch7_menu_uses_live_font_drawn_list_geometry_and_actual_root_paint() 
     let (backend, mut requests) = Backend::test_lines();
     edit(&mut cx, handle, |shell, window, cx| {
         // Real startup settings are canonical; patching partial {} also changes listing flags.
-        shell.launch.settings.data = flea::uistate::from_file("{}");
+        shell.launch.settings.data =
+            crate::state::tests::without_custom_actions(flea::uistate::from_file("{}"));
         shell.panes[0].as_mut().unwrap().backend = Some(backend);
         shell.set_view(View::List, window, cx)
     });
@@ -245,16 +246,10 @@ fn gcomp_batch7_loading_menu_prepares_omi_after_its_real_slot_is_placed() {
     });
     frame(&mut cx, handle);
     let (backend, _requests) = Backend::test_lines();
-    let at = edit(&mut cx, handle, |shell, _, _| {
-        let host = shell.panes[0].as_mut().unwrap();
-        host.backend = Some(backend);
-        let frame = host.input.drawn.unwrap().frame;
-        point(
-            frame.bounds.left() + px(50.),
-            frame.bounds.top() + px(frame.row / 2.),
-        )
+    edit(&mut cx, handle, |shell, _, _| {
+        shell.panes[0].as_mut().unwrap().backend = Some(backend);
     });
-    right_press(&mut cx, handle, at);
+    VisualTestContext::from_window(handle.into(), &cx).simulate_keystrokes("m");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(
             crate::feedback::delay::SHOW_AFTER_MS + 10,

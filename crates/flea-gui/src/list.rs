@@ -87,6 +87,7 @@ pub(crate) const MARK_FILL: f32 = flea::theme::MARKED_FOREGROUND_ALPHA as f32;
 /// What the pane's focus, selection and pointer owners say about its rows this frame; the list only reads it.
 #[derive(Clone, Debug, Default)]
 pub struct RowStates {
+    pub corner: f32,
     /// The listing these indices belong to; a snapshot from another listing marks no row but the cursor.
     pub listing: usize,
     pub cursor: Option<usize>,
@@ -175,6 +176,7 @@ pub struct ListView {
     pub dual: bool,
     pub picker: Option<bool>,
     pub picker_directory: bool,
+    pub(crate) picker_modified_time: bool,
     /// The picker's Recent history: each row names its leaf, and no title carries a sort arrow (picker-recent-list).
     pub recent: bool,
     pub(crate) place_recent: Option<recent::PlaceRecent>,
@@ -206,6 +208,7 @@ impl Default for ListView {
             dual: false,
             picker: None,
             picker_directory: false,
+            picker_modified_time: false,
             recent: false,
             place_recent: None,
             clip: ClipMarks::default(),

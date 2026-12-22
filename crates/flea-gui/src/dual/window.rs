@@ -93,6 +93,7 @@ impl Shell {
     pub(crate) fn subscribe_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dual_blur = Some(cx.observe_window_activation(window, |shell, window, cx| {
             if !window.is_window_active() {
+                shell.cancel_pending_input();
                 crate::g2::doc_preview::selection::blur(window, cx);
                 if let Some(edit) = shell.rename.edit.as_mut() {
                     edit.line.end_selection_drag();
@@ -108,6 +109,9 @@ impl Shell {
 
     /// The stolen grab resets the drag with no write, as onCanceled does before any later release can commit.
     pub(crate) fn dual_cancel(&mut self, cx: &mut Context<Self>) {
+        if self.view != View::Dual {
+            self.user_keys.goto.cancel_side(1);
+        }
         self.dual_hover = false;
         if self.dual_drag.take().is_some() {
             cx.notify();

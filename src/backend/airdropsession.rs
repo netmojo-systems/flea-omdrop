@@ -1,99 +1,115 @@
-// A cancelled `omdrop send` and everything it started: Flea runs it as the leader of its own session, so the session id
-// names the whole send, including a sender omdrop moved into a process group of its own.
-use std::process::Child;
+//! Wait for the CLI to release its lease before collecting its process group.
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, ExitStatus};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const POLL: Duration = Duration::from_millis(50);
-// Linux signal numbers, which tests check against libc.
-const SIGTERM: i32 = 15;
-const SIGKILL: i32 = 9;
+const POLL: Duration = Duration::from_millis(100);
+pub(super) const CANCEL_GRACE: Duration = Duration::from_secs(35);
 
-unsafe extern "C" {
-    fn getsid(pid: i32) -> i32;
-}
-// A sweep that still finds live members after this long gives up rather than hold the job forever.
-const SWEEP_LIMIT: Duration = Duration::from_secs(2);
-
-// SIGTERM to omdrop so it can stop its sender itself, then SIGKILL to every process left in its session, whether or not
-// omdrop exited first. omdrop stays unreaped until the sweep is done, so its pid, and so the session id, can't be reused.
-pub(crate) fn cancel(child: &mut Child, grace: Duration, during: impl FnMut()) {
-    cancel_reading(child, grace, during, &proc_stat);
-}
-
-fn proc_stat(pid: i32) -> String {
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default()
+pub(super) fn spawn(command: &mut Command) -> io::Result<Child> {
+    // SAFETY: setsid is async-signal-safe and creates a private session in the child.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    command.spawn()
 }
 
-// `cancel`, reading each process's stat line through `stat`.
-fn cancel_reading(child: &mut Child, grace: Duration, mut during: impl FnMut(), stat: &dyn Fn(i32) -> String) {
-    let Ok(leader) = i32::try_from(child.id()) else {
-        let _ = child.kill();
-        let _ = child.wait();
+pub(super) fn wait(
+    mut child: Child,
+    cancel: &AtomicBool,
+    grace: Duration,
+) -> io::Result<(ExitStatus, bool)> {
+    let pid = i32::try_from(child.id()).map_err(io::Error::other)?;
+    let mut deadline = None;
+    let result = loop {
+        if deadline.is_none() && cancel.load(Ordering::Relaxed) {
+            // SAFETY: the child has not been reaped, so this PID still belongs to it.
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+            deadline = Some(Instant::now() + grace);
+        }
+        match exited(pid) {
+            Ok(true) => break Ok(()),
+            Ok(false) if deadline.is_some_and(|at| Instant::now() >= at) => break Ok(()),
+            Ok(false) => std::thread::sleep(POLL),
+            Err(error) => break Err(error),
+        }
+    };
+    if result.is_ok() {
+        // SAFETY: waitid left the child unreaped, so its process group cannot be reused.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        sweep_session(pid);
+    }
+    // Delivery and cancellation can both be confirmed when SIGTERM arrives during teardown.
+    let status = child.wait();
+    result
+        .and(status)
+        .map(|status| (status, deadline.is_some() || cancel.load(Ordering::Relaxed)))
+}
+
+// A descendant can change process groups without leaving the session.
+fn sweep_session(leader: i32) {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
         return;
     };
-    // Our own child, not yet reaped, so the pid is still its own.
-    let _ = crate::procsignal::signal_process(leader, SIGTERM);
-    let deadline = Instant::now() + grace;
-    while !exited(&stat(leader)) && Instant::now() < deadline {
-        during();
-        std::thread::sleep(POLL);
-    }
-    // Only a session the child leads is swept, never one it merely belongs to, such as Flea's own.
-    // SAFETY: getsid(2) reads the session of our own unreaped child.
-    if unsafe { getsid(leader) } == leader {
-        sweep(leader, stat);
-    }
-    // The leader is killed whatever /proc showed: unreaped, its pid is still its own, so this never reaches another.
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-// True once the child has exited: unreaped, it is a zombie, and its pid stays its own.
-fn exited(stat: &str) -> bool {
-    matches!(
-        stat.rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().next()),
-        None | Some("Z")
-    )
-}
-
-// SIGKILL to every live member of the session, again and again: one that forked between a scan and its signal leaves a
-// child the next scan finds. Done when a scan finds only zombies.
-fn sweep(sid: i32, stat: &dyn Fn(i32) -> String) {
-    let deadline = Instant::now() + SWEEP_LIMIT;
-    loop {
-        let live = members(sid, stat);
-        if live.is_empty() || Instant::now() >= deadline {
-            return;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|name| name.parse::<i32>().ok()) else {
+            continue;
+        };
+        if pid <= 1 || pid == leader {
+            continue;
         }
-        for pid in live {
-            let _ = crate::procsignal::signal_process(pid, SIGKILL);
+        // SAFETY: getsid only reads the session ID of the candidate process.
+        if unsafe { libc::getsid(pid) } != leader {
+            continue;
         }
-        std::thread::sleep(Duration::from_millis(10));
+        // SAFETY: pidfd_open returns a new owned descriptor, or an error.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        if fd < 0 {
+            continue;
+        }
+        // SAFETY: the successful syscall transferred this descriptor to us.
+        let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+        // SAFETY: the pidfd pins the process. Recheck membership before signaling the pinned process.
+        unsafe {
+            if libc::getsid(pid) == leader {
+                libc::syscall(
+                    libc::SYS_pidfd_send_signal,
+                    fd.as_raw_fd(),
+                    libc::SIGKILL,
+                    std::ptr::null::<libc::siginfo_t>(),
+                    0,
+                );
+            }
+        }
     }
 }
 
-// Every live process whose session is `sid`; zombies are already gone and only wait to be reaped.
-pub(super) fn members(sid: i32, stat: &dyn Fn(i32) -> String) -> Vec<i32> {
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|&pid| live_in(&stat(pid), sid))
-        .collect()
+fn exited(pid: i32) -> io::Result<bool> {
+    // SAFETY: waitid initializes the info buffer on success, including when no exit is pending.
+    unsafe {
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::zeroed();
+        if libc::waitid(
+            libc::P_PID,
+            pid as u32,
+            info.as_mut_ptr(),
+            libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
+        ) == 0
+        {
+            return Ok(info.assume_init().si_signo != 0);
+        }
+    }
+    let error = io::Error::last_os_error();
+    if error.kind() == io::ErrorKind::Interrupted {
+        return Ok(false);
+    }
+    Err(error)
 }
-
-// Sample /proc/<pid>/stat: "123 (sleep) S 1 120 120 ..." so the state is the first field after the last ")" and the
-// session the fourth.
-fn live_in(stat: &str, sid: i32) -> bool {
-    let Some((_, rest)) = stat.rsplit_once(')') else {
-        return false;
-    };
-    let fields: Vec<&str> = rest.split_whitespace().take(4).collect();
-    matches!(fields[..], [state, _, _, session] if state != "Z" && session.parse() == Ok(sid))
-}
-
-#[cfg(test)]
-#[path = "airdropsession_tests.rs"]
-mod tests;

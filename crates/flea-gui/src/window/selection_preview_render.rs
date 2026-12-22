@@ -14,8 +14,6 @@ use gpui::{div, prelude::*, px, IntoElement, Render, Window};
 
 /// The frame's border, which a view laid out inside it insets by on each side.
 pub(super) const FRAME_BORDER: f32 = 1.;
-/// The opacity of a symlink's or an undrawn kind's state mark.
-const STATE_MARK_OPACITY: f32 = 0.7;
 
 pub(crate) fn number(meta: Option<&Json>, key: &str) -> i64 {
     meta.and_then(|meta| meta.get(key))
@@ -59,12 +57,14 @@ impl Render for SelectionPreview {
         let roles =
             crate::list::Palette::inherited(&window.text_style(), theme).text_inks(window, cx);
         self.sync_document_inks(theme, roles.muted, window, cx);
-        let loading = self.loading();
         let due = self.reveal(cx);
-        self.loading_mark.show(
-            due && self.visible && exposed && (loading || self.drawn.is_none()),
-            theme.accent,
-        );
+        let replacing = self.loading();
+        let navigation_mark = navigating && due;
+        let loading = due
+            && self.visible
+            && exposed
+            && (replacing || navigation_mark || self.drawn.is_none());
+        self.loading_mark.show(loading, theme.accent);
         let ink = media_preview::ink::MediaInk::inherited(&window.text_style(), theme);
         let metrics = crate::list::Metrics::for_typeface(&self.face);
         let trace = self.drawn.as_ref().and_then(|frame| frame.trace.clone());
@@ -150,7 +150,7 @@ impl Render for SelectionPreview {
         } else {
             self.gif_frame(cx)
         };
-        let Some(frame) = self.presented() else {
+        let Some(frame) = self.presented().filter(|_| !navigation_mark) else {
             *self.frame_rect.borrow_mut() = None;
             *self.play_rect.borrow_mut() = None;
             return root.child(
@@ -181,7 +181,7 @@ impl Render for SelectionPreview {
         .size_full();
         // PreviewColumn.qml: a tall kind fills the column down to the name, so the name and facts are never cut.
         let mut media = self
-            .media_frame(&roles, window, cx)
+            .media_frame(&roles)
             .child(frame_probe)
             .children(capture::column(frame, FRAME_BORDER, roles.muted_frame))
             .debug_selector(|| "column-preview-frame".into());
@@ -205,7 +205,7 @@ impl Render for SelectionPreview {
                 .children(note.map(|note| div().text_color(roles.metadata).child(note)))
         };
         let failure = self.failure(frame, cx);
-        if loading {
+        if replacing {
             media = media.child(self.loading_view(roles.muted));
         } else if empty {
             media = media.child(
@@ -238,7 +238,7 @@ impl Render for SelectionPreview {
             media = media.child(
                 state_mark(
                     Glyph::kind(&frame.subject.row.icon, frame.subject.row.mode),
-                    roles.muted_frame.opacity(STATE_MARK_OPACITY),
+                    roles.muted_frame,
                     None,
                 )
                 .debug_selector(|| "column-preview-empty-glyph".into()),
@@ -267,7 +267,7 @@ impl Render for SelectionPreview {
                 Mounted::Media(_) if frame.kind == Kind::Audio && !player_failed => media.child(
                     state_mark(
                         Glyph::kind(&frame.subject.row.icon, frame.subject.row.mode),
-                        roles.muted_frame.opacity(STATE_MARK_OPACITY),
+                        roles.muted_frame,
                         None,
                     )
                     .debug_selector(|| "column-audio-mark".into()),
@@ -301,11 +301,9 @@ impl Render for SelectionPreview {
                 }
                 _ if moving.is_some() => media.children(moving),
                 _ if fitted.is_some() => media.children(fitted),
-                _ if frame.kind == Kind::Symlink => media.child(state_mark(
-                    Glyph::Row(Mark::Symlink),
-                    roles.symlink.opacity(STATE_MARK_OPACITY),
-                    None,
-                )),
+                _ if frame.kind == Kind::Symlink => {
+                    media.child(state_mark(Glyph::Row(Mark::Symlink), roles.symlink, None))
+                }
                 _ if frame.kind == Kind::Facts => media.child(state_mark(
                     Glyph::Row(Mark::File),
                     roles.muted_frame,
@@ -313,12 +311,27 @@ impl Render for SelectionPreview {
                 )),
                 _ => media.child(state_mark(
                     Glyph::kind(&frame.subject.row.icon, frame.subject.row.mode),
-                    roles.muted_frame.opacity(STATE_MARK_OPACITY),
+                    roles.muted_frame,
                     frame
                         .thumb_answered
                         .then(|| self.catalog.tr("preview.no_thumb")),
                 )),
             };
+        }
+        // Paint last so opaque documents cannot cover the edge. Keep a pixel of known backing.
+        if self.focus.contains_focused(window, cx) {
+            let mut backing = roles.background;
+            backing.a = 1.;
+            media = media.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .bottom_0()
+                    .w(px(crate::controls::EDGE + 1.))
+                    .bg(backing)
+                    .child(crate::controls::edge(roles.controls.focus)),
+            );
         }
         // File content keeps its own layout in a mirrored window; the name and facts below mirror.
         root = root

@@ -23,6 +23,7 @@ pub(crate) mod glyphs;
 pub(crate) mod hint_bidi;
 #[cfg(test)]
 mod hover_tests;
+mod icon_packs;
 #[cfg(test)]
 mod ime_tests;
 pub(crate) mod input;
@@ -67,6 +68,16 @@ mod session_tests;
 pub mod sheet;
 #[cfg(test)]
 mod sheet_board_tests;
+#[cfg(test)]
+mod sheet_editor_tests;
+#[cfg(test)]
+mod sheet_focus_tests;
+#[cfg(test)]
+mod sheet_keyboard_mounted_tests;
+#[cfg(test)]
+mod sheet_keyboard_search_tests;
+#[cfg(test)]
+mod sheet_keyboard_state_tests;
 #[cfg(test)]
 mod sheet_keycap_tests;
 mod sheet_menus;

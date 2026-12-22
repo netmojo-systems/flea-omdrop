@@ -16,6 +16,7 @@ pub struct ListingView {
     // The name filter's drawn rows, None while every row is drawn, and its strip under the column titles.
     pub(super) shown: Option<Rc<[usize]>>,
     strip: Option<AnyView>,
+    pub(super) search: super::search::Presentation,
     pub(super) last_tap: String,
     pub(super) picture_policy: crate::grid::element::pictures::Policy,
     pub(super) bars: crate::g2::quick_look_overlay::scroller::overlay::Overlay,
@@ -54,6 +55,17 @@ impl ListingView {
         self.sync_today(now_secs(), cx);
         cx.notify();
         changed
+    }
+
+    pub(crate) fn set_modified_time(&mut self, show: bool, cx: &mut Context<Self>) -> bool {
+        let mut state = self.state.borrow_mut();
+        if state.view.picker_modified_time == show {
+            return false;
+        }
+        state.view.picker_modified_time = show;
+        state.invalidate_text();
+        cx.notify();
+        true
     }
 
     pub(crate) fn sync_today(&mut self, now: i64, cx: &mut Context<Self>) {
@@ -112,6 +124,7 @@ impl ListingView {
             scroll_y: 0.,
             shown: None,
             strip: None,
+            search: Default::default(),
             last_tap: String::new(),
             picture_policy: crate::grid::element::pictures::Policy::read(
                 &flea::jsondoc::Json::Null,
@@ -135,6 +148,9 @@ impl ListingView {
             .borrow_mut()
             .view
             .set_query(if shown.is_some() { query } else { "" });
+        self.search.filter_empty = (!query.is_empty()
+            && shown.as_ref().is_some_and(|rows| rows.is_empty()))
+        .then(|| query.to_owned());
         self.shown = shown;
         self.strip = strip;
     }
@@ -250,11 +266,46 @@ impl Render for ListingView {
         };
         self.sync_today(now_secs(), cx);
         let body = self.surface_element();
+        let contents = self.contents_element(window, cx);
+        let empty = self.search_empty(window, cx);
         let theme = cx
             .try_global::<crate::palette::Theme>()
             .copied()
             .unwrap_or_default();
-        let ink = crate::list::Palette::inherited(&window.text_style(), theme).foreground;
+        let palette = crate::list::Palette::inherited(&window.text_style(), theme);
+        let ink = palette.foreground;
+        let fade =
+            (self.view_mode() == "list" && contents.is_none() && empty.is_none()).then(|| {
+                let row = self.state.borrow().file_metrics().row;
+                let bottom =
+                    self.shown().map_or(self.listing.total(), |rows| rows.len()) as f32 * row;
+                let scroll = self.scroll_y;
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let foot = scroll + f32::from(bounds.size.height);
+                        let height = (foot % row).min(12.).floor();
+                        if bottom > foot && height > 0. {
+                            let mut strip = bounds;
+                            strip.origin.y = bounds.bottom() - gpui::px(height);
+                            strip.size.height = gpui::px(height);
+                            let base = palette.background;
+                            window.paint_layer(|window| {
+                                window.paint_quad(gpui::fill(
+                                    strip,
+                                    gpui::linear_gradient(
+                                        180.,
+                                        gpui::linear_color_stop(base.opacity(0.), 0.),
+                                        gpui::linear_color_stop(base, 1.),
+                                    ),
+                                ))
+                            });
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0()
+            });
         let bars = crate::g2::quick_look_overlay::scroller::overlay::surface(
             cx.entity(),
             ink,
@@ -273,12 +324,16 @@ impl Render for ListingView {
                 )
             })
             .children(self.strip.clone())
+            .children(self.search.strip.clone())
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .debug_selector(|| "pk2-listing".into())
                     .child(body)
+                    .children(contents)
+                    .children(empty)
+                    .children(fade)
                     .child(bars),
             )
             .when(!failure.is_empty(), |view| {

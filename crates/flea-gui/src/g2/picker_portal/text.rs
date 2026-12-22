@@ -2,7 +2,7 @@
 use crate::list::{Palette, Typeface};
 use crate::path::{
     entry::Entry,
-    field::{Line, Selection},
+    field::{paint_selection, Line},
 };
 use gpui::{
     fill, point, px, relative, size, AnyElement, App, Bounds, ContentMask, Context, DispatchPhase,
@@ -12,8 +12,7 @@ use gpui::{
 };
 use std::{cell::RefCell, rc::Rc};
 
-// The selection wash over the shaped leaf, and the band heights of the plain field and the filter field.
-const WASH: f32 = 0.24;
+// Band heights of the plain field and the filter field.
 const FIELD_BAND: f32 = 20.;
 const FILTER_BAND: f32 = 18.;
 
@@ -39,9 +38,6 @@ impl Drawn {
 }
 
 pub(super) trait EntryHost: EntityInputHandler + Sized + 'static {
-    fn on_surface(&self) -> bool {
-        false
-    }
     fn entry(&self) -> &Entry;
     fn entry_mut(&mut self) -> &mut Entry;
     fn drawn(&self) -> &RefCell<Drawn>;
@@ -183,10 +179,11 @@ impl<T: EntryHost> Element for Input<T> {
             .and_then(|state| state.borrow().laid)
             .map_or(bounds, |laid| {
                 let gap = laid.query.left() - laid.mark.right();
+                // Leave part of the inter-label gap for the caret and fractional glyph advances.
+                let limit = laid.way_out.left() - gap;
                 let right = laid
                     .summary
-                    .map_or(laid.way_out.left(), |summary| summary.left())
-                    - gap;
+                    .map_or(limit, |summary| (summary.left() - gap / 2.).min(limit));
                 // The editable overlay repaints the query ground. Leave the bottom rule intact.
                 Bounds::new(
                     laid.query.origin,
@@ -251,42 +248,43 @@ impl<T: EntryHost> Element for Input<T> {
         let Some(bounds) = drawn.bounds else { return };
         let line = &drawn.line;
         let origin = bounds.left() - line.scroll;
-        let filter = self.strip.is_some();
+        let strip_focused = self.strip.as_ref().map(|strip| strip.borrow().text.caret);
+        let filter = strip_focused.is_some();
         let band = if filter { FILTER_BAND } else { FIELD_BAND };
         let top = bounds.top() + (bounds.size.height - px(band)) / 2.;
         // An editable line keeps its text, selection and caret together in a mirrored window.
         window.with_unmirrored(bounds, |window| {
-            if filter {
-                window.paint_quad(fill(bounds, palette.background));
+            if let Some(focused) = strip_focused {
+                let field = if focused {
+                    palette.controls.field_focus
+                } else {
+                    palette.controls.field
+                };
+                let ground = Bounds::new(
+                    point(bounds.left(), bounds.top() + px(1.)),
+                    size(bounds.size.width, (bounds.size.height - px(1.)).max(px(0.))),
+                );
+                window.paint_quad(fill(ground, field));
             }
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let mut text_ink = palette.foreground;
-                if active && !entry.selected.is_empty() {
-                    let (from, to) = line.entry_span(entry, &entry.selected);
-                    let ground = if host.on_surface() {
-                        cx.try_global::<crate::palette::Theme>()
-                            .copied()
-                            .unwrap_or_default()
-                            .surface
-                    } else {
-                        palette.background
-                    };
-                    let mark = Selection::new(ground, palette.accent.opacity(WASH), text_ink);
-                    mark.paint(
-                        Bounds::new(point(origin + from, top), size(to - from, px(band))),
-                        window,
-                    );
-                    text_ink = mark.ink;
-                }
                 if let Some(run) = &line.run {
-                    crate::path::paint::paint_run(
-                        run,
-                        origin,
-                        bounds.top(),
-                        bounds.size.height,
-                        text_ink,
-                        window,
-                    );
+                    let draw = |ink, window: &mut Window| {
+                        crate::path::paint::paint_run(
+                            run,
+                            origin,
+                            bounds.top(),
+                            bounds.size.height,
+                            ink,
+                            window,
+                        );
+                    };
+                    draw(palette.foreground, window);
+                    if active && !entry.selected.is_empty() {
+                        let (from, to) = line.entry_span(entry, &entry.selected);
+                        let range =
+                            Bounds::new(point(origin + from, top), size(to - from, px(band)));
+                        paint_selection(range, &palette.controls, window, draw);
+                    }
                 }
                 if active {
                     if let Some(marked) = &entry.marked {
@@ -311,7 +309,7 @@ impl<T: EntryHost> Element for Input<T> {
                         window.paint_quad(fill(
                             caret,
                             if filter {
-                                palette.accent
+                                palette.controls.focus
                             } else {
                                 palette.foreground
                             },

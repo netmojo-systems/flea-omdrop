@@ -194,7 +194,7 @@ fn the_card_fits_its_widest_row_inside_the_work_area(cx: &mut TestAppContext) {
         let german: Vec<Entry> = [
             "Mit anderer Anwendung \u{f6}ffnen",
             "In neuem Tab \u{f6}ffnen",
-            "Dauerhaft l\u{f6}schen\u{2026}",
+            "Dauerhaft l\u{f6}schen",
         ]
         .iter()
         .map(|label| Entry::row("open", Text::Data((*label).into()), "file"))
@@ -343,7 +343,7 @@ fn marks_and_a_trimmed_flyout_follow_the_boards(cx: &mut TestAppContext) {
     });
     assert_eq!(
         read(&menu.borrow(), "contextMenuSubmenuGlyphs", &[]),
-        "checkmark|||",
+        "checkmark||||",
         "Sort By checks the order in effect with the menus' checkmark"
     );
     with(cx, handle, |menu, env, window| {

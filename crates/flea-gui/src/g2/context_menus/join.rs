@@ -7,6 +7,7 @@ use flea::{
         build::{self, Context as MenuContext},
         Entry,
     },
+    ui_logic_custom_actions::rows::ID as ACTIONS,
 };
 use gpui::{Context, Window};
 use std::{
@@ -14,6 +15,9 @@ use std::{
     rc::Rc,
 };
 
+#[cfg(test)]
+#[path = "right_click_tests.rs"]
+mod right_click_tests;
 #[path = "join_target.rs"]
 mod target;
 
@@ -217,23 +221,13 @@ impl Shell {
         context.show_hidden = host.nav.folders.borrow().hidden;
         self.menu_folder_facts(host, &mut context);
         self.menu_live_facts(side, &mut context);
-        // Actions takes Run Script's place under Run Script's switch, so the build is asked for that row whenever the listing holds an action.
+        if flea::ui_logic_context_menus::rows::is_hidden(&context.hidden, ACTIONS) {
+            context.scripts.clear();
+        }
         let actions = (!background)
-            .then(|| self.menu.actions.actions_entry(&[]))
+            .then(|| self.menu.actions.actions_entry(&context.hidden))
             .flatten();
-        if actions.is_some() && context.scripts.is_empty() {
-            context.scripts.push(build::Peer {
-                id: String::new(),
-                label: String::new(),
-            });
-        }
-        let mut entries = build::listing_entries(&context);
-        if let (Some(at), Some(row)) = (
-            entries.iter().position(|e| e.id.as_ref() == "runScript"),
-            actions,
-        ) {
-            entries[at] = row;
-        }
+        let mut entries = build::listing_entries_with_actions(&context, actions);
         if background && let Some(row) = self.menu.actions.agent_entry(&context.hidden) {
             let at = entries
                 .iter()
@@ -250,18 +244,19 @@ impl Shell {
     }
 
     /// keep holds the cursor and the selection, the menu taking the row or the selection it is in.
-    pub(super) fn begin_menu_kept(
+    pub(crate) fn begin_menu_kept(
         &mut self,
         side: usize,
         row: Option<usize>,
         at: (f32, f32),
-        (header, target, keep): (bool, Option<super::target::PathMenu>, bool),
+        (header, target, keep, pointer): (bool, Option<super::target::PathMenu>, bool, bool),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.retire_menu(window, cx);
         self.observe_menu(window, cx);
         self.menu.header = header;
+        self.menu.presentation.pointer_menu = pointer;
         // A locked pane draws the hero, never rows, so its menu is the folder's whatever rows it still holds.
         let row = row.filter(|_| target.is_some() || self.locked_folder(side).is_none());
         let Some(host) = &mut self.panes[side] else {
@@ -343,6 +338,7 @@ impl Shell {
         // A right click that moves the cursor onto a zip asks about it ahead of the snapshot.
         self.check_menu_zip(side);
         self.menu.context = self.captured_menu_context(&capture);
+        self.cancel_pending_input();
         self.menu.captured = Some(capture.clone());
         if !header {
             self.prepare_plugin_menu(window, cx);
@@ -369,7 +365,11 @@ impl Shell {
                 self.providers_menu_opened(side, capture.id, window, cx);
             }
             if self.menu.captured.is_some() {
-                self.arm_menu_loading(cx);
+                if pointer {
+                    self.refresh_menu(window, cx);
+                } else {
+                    self.arm_menu_loading(cx);
+                }
             }
         } else {
             self.refresh_menu(window, cx);

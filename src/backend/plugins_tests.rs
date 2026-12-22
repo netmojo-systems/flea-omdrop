@@ -2,10 +2,14 @@
 use super::plugins::{handle, Env};
 use super::testdir::TestDir;
 use crate::uistore::Store;
+use flea::ui_logic_plugin_settings::builtin;
 use flea::ui_logic_plugin_settings::wire::{self, Listing, Outcome, Plugin, Reply, Source};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+#[path = "plugins_shipping_tests.rs"]
+mod shipping;
 
 thread_local! {
     static SYNCED: RefCell<Vec<bool>> = const { RefCell::new(Vec::new()) };
@@ -19,6 +23,7 @@ fn synced(on: bool) -> Result<(), String> {
 pub(super) fn env(dir: &TestDir) -> Env {
     Env {
         dir: dir.join("config/flea/plugins"),
+        bundled_dir: None,
         store: Store::at(&dir.join("state"), &dir.join("config")),
         pile: dir.join("state/omarchy/flea-shelf/shelf.json"),
         shelf_sync: synced,
@@ -67,16 +72,34 @@ fn stored(env: &Env) -> String {
 }
 
 #[test]
-fn st2_backend_a_fresh_list_is_the_five_built_ins_as_they_ship() {
+fn st2_backend_a_fresh_list_is_the_built_ins_as_they_ship() {
     let dir = TestDir::new("st2-list");
     let (none, listing) = ask(&env(&dir), r#"{"c":"plugins","op":"list","id":4}"#);
     assert!(none.is_none() && listing.id == 4);
-    let shipped: Vec<(&str, bool, &Source)> = listing.plugins.iter().map(|p| (p.manifest.id.as_str(), p.enabled, &p.source)).collect();
-    assert_eq!(shipped, [("flea.shelf", false, &Source::Builtin), ("flea.localsend", true, &Source::Builtin),
-                         ("flea.tailscale", true, &Source::Builtin), ("flea.dropbox", true, &Source::Builtin),
-                         ("flea.airdrop", false, &Source::Builtin)]);
-    let shelf = get(&listing, "flea.shelf").shelf.clone().expect("the Shelf's page input");
-    assert_eq!((shelf.recent, shelf.rail.as_str(), shelf.pins.len()), (3, "off", 0));
+    let shipped: Vec<(&str, bool, &Source)> = listing
+        .plugins
+        .iter()
+        .map(|p| (p.manifest.id.as_str(), p.enabled, &p.source))
+        .collect();
+    assert_eq!(
+        shipped,
+        [
+            ("flea.shelf", false, &Source::Builtin),
+            ("flea.localsend", true, &Source::Builtin),
+            ("flea.tailscale", true, &Source::Builtin),
+            ("flea.dropbox", true, &Source::Builtin),
+            ("flea.airdrop", false, &Source::Builtin),
+            ("flea.flux", true, &Source::Builtin)
+        ]
+    );
+    let shelf = get(&listing, "flea.shelf")
+        .shelf
+        .clone()
+        .expect("the Shelf's page input");
+    assert_eq!(
+        (shelf.recent, shelf.rail.as_str(), shelf.pins.len()),
+        (3, "off", 0)
+    );
 }
 
 #[test]
@@ -153,7 +176,7 @@ fn st2_backend_an_add_refuses_what_is_not_a_plugin_by_its_own_code() {
     dir.file("broken/manifest.json", "{\"schemaVersion\":1");
     assert_eq!(add(&broken.display().to_string()), "json");
     assert_no_staging(&env.dir);
-    assert_eq!(ask(&env, r#"{"c":"plugins","op":"add","id":1}"#).1.plugins.len(), 5, "nothing was added");
+    assert_eq!(ask(&env, r#"{"c":"plugins","op":"add","id":1}"#).1.plugins.len(), builtin::BUILTINS.len(), "nothing was added");
 }
 
 #[test]
@@ -228,12 +251,12 @@ fn st2_backend_a_broken_folder_lists_as_failed_under_its_folder_name() {
     dir.file("config/flea/plugins/half.done/manifest.json", "{\"schemaVersion\":");
     dir.dir("config/flea/plugins/.hidden");
     let (_, listing) = ask(&env, r#"{"c":"plugins","op":"list","id":1}"#);
-    assert_eq!(listing.plugins.len(), 6, "a dot folder is not a plugin");
+    assert_eq!(listing.plugins.len(), builtin::BUILTINS.len() + 1, "a dot folder is not a plugin");
     let broken = get(&listing, "half.done");
     assert_eq!((broken.manifest.name.as_str(), broken.failure.as_ref().map(|f| f.code)), ("half.done", Some("json")));
     let (done, listing) = ask(&env, r#"{"c":"plugins","op":"remove","id":2,"plugin":"half.done"}"#);
     assert_eq!(code(done), "", "a failed plugin can still be removed from its page");
-    assert_eq!(listing.plugins.len(), 5);
+    assert_eq!(listing.plugins.len(), builtin::BUILTINS.len());
 }
 
 #[test]
@@ -274,4 +297,99 @@ fn plugin_ready_deadline_matches_the_published_contract() {
             .and_then(flea::jsondoc::Json::as_f64)
             .unwrap(),
     );
+}
+
+#[test]
+fn bundled_plugins_are_off_until_enabled_and_keep_their_session_without_a_user_store() {
+    let dir = TestDir::new("bundled-lifecycle");
+    let mut env = env(&dir);
+    env.bundled_dir = Some(dir.join("bundled"));
+    let id = "example.bundled-lifecycle";
+    let folder = plugin(
+        &dir,
+        "bundled/tool",
+        id,
+        "#!/bin/sh\nprintf 'start\\n' >> starts\nread hello\necho '{\"op\":\"ready\"}'\ncat >/dev/null\n",
+    );
+    let manifest = folder.join("manifest.json");
+    let original = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, original.replacen('{', "{\"mark\":\"mark.svg\",", 1)).unwrap();
+    let mark = dir.file("bundled/tool/mark.svg", "<svg/>");
+    dir.dir("bundled/broken");
+    let op = |name| format!(r#"{{"c":"plugins","op":"{name}","id":1,"plugin":"{id}"}}"#);
+    let (_, listing) = ask(&env, &op("list"));
+    assert_eq!(listing.plugins.len(), 7);
+    let bundled = get(&listing, id);
+    assert_eq!(bundled.source, Source::Bundled);
+    assert_eq!(Path::new(&bundled.mark_path), mark.canonicalize().unwrap());
+    assert!(!bundled.enabled);
+    assert!(!folder.join("starts").exists());
+
+    let (done, listing) = ask(&env, &op("enable"));
+    assert_eq!(code(done), "");
+    assert!(get(&listing, id).enabled);
+    assert!(get(&listing, id).failure.is_none());
+    assert_eq!(std::fs::read_to_string(folder.join("starts")).unwrap(), "start\n");
+    let runtime = format!(
+        r#"{{"c":"plugins","op":"runtime","id":2,"plugin":"{id}","request":{{"op":"ready"}}}}"#
+    );
+    assert!(flea::jsondoc::parse(&handle(&runtime, &env)[0]).unwrap()
+        .get("ok").and_then(flea::jsondoc::Json::as_bool).unwrap());
+    assert_eq!(std::fs::read_to_string(folder.join("starts")).unwrap(), "start\n");
+    assert!(std::fs::read_dir(&env.dir).unwrap()
+        .all(|entry| entry.unwrap().file_name() == ".locks"));
+
+    let set = format!(r#"{{"c":"plugins","op":"set","id":3,"plugin":"{id}","key":"n","value":8}}"#);
+    let (done, listing) = ask(&env, &set);
+    assert_eq!(code(done), "");
+    assert_eq!(get(&listing, id).settings, [("n".into(), flea::ui_logic_plugin_settings::schema::Value::Int(8))]);
+    for refused in ["remove", "update"] {
+        let (done, listing) = ask(&env, &op(refused));
+        assert_eq!(code(done), "builtin");
+        assert!(get(&listing, id).enabled && folder.is_dir());
+    }
+    let (done, listing) = ask(&env, &op("disable"));
+    assert_eq!(code(done), "");
+    assert!(!get(&listing, id).enabled);
+}
+
+#[test]
+fn a_failed_add_keeps_the_enabled_bundle_and_leaves_no_override() {
+    let dir = TestDir::new("bundled-override-locked");
+    let mut env = env(&dir);
+    env.bundled_dir = Some(dir.join("bundled"));
+    let id = "example.bundled-override-locked";
+    plugin(&dir, "bundled/tool", id, READY);
+    let user = plugin(&dir, "local/tool", id, READY);
+    let set = format!(
+        r#"{{"c":"plugins","op":"set","id":2,"plugin":"{id}","key":"n","value":8}}"#
+    );
+    assert_eq!(code(ask(&env, &set).0), "");
+    let enable = format!(r#"{{"c":"plugins","op":"enable","id":1,"plugin":"{id}"}}"#);
+    assert_eq!(code(ask(&env, &enable).0), "");
+    let before = stored(&env);
+
+    let lock = std::fs::File::open(env.store.lock_file()).unwrap();
+    crate::uistore::lock_exclusive(&lock).unwrap();
+    let add = format!(r#"{{"c":"plugins","op":"add","id":3,"source":"{}"}}"#, user.display());
+    let list = || ask(&env, r#"{"c":"plugins","op":"list","id":4}"#).1;
+    let (during, (done, listing)) = std::thread::scope(|scope| {
+        let adding = scope.spawn(|| ask(&env, &add));
+        while !adding.is_finished() && !env.dir.join(super::pluginfs::SOURCES).join(id).exists() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        (list(), adding.join().unwrap())
+    });
+    assert_eq!(code(done), "setting");
+    for snapshot in [&during, &listing, &list()] {
+        let bundled = get(snapshot, id);
+        assert_eq!(bundled.source, Source::Bundled);
+        assert!(bundled.enabled);
+    }
+    assert_eq!(stored(&env), before);
+    assert!(!env.dir.join(id).exists());
+    assert!(!env.dir.join(super::pluginfs::SOURCES).join(id).exists());
+    assert_no_staging(&env.dir);
+    crate::uistore::unlock(&lock).unwrap();
+    super::pluginruntime::stop(&env, id);
 }

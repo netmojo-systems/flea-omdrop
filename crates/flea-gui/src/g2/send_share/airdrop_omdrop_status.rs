@@ -109,6 +109,7 @@ impl Omdrop {
             return acts;
         };
         self.retry.disarm();
+        self.pending_audience = None;
         self.adapter = status.adapter.clone();
         let on = status.on;
         self.status = status;

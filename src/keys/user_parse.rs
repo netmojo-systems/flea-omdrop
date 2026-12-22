@@ -1,10 +1,14 @@
 //! Parses the user binding file in the same table shape as keys.toml.
 use super::{
-    builtin, is_plugin_id, Problem, UserBinding, UserKeys, MAX_BINDINGS, MAX_BYTES, MODS, SHARED,
+    builtin, is_plugin_id, Problem, UserBinding, UserKeys, GOTO, MAX_BINDINGS, MAX_BYTES, MODS,
+    SHARED,
 };
 use crate::keys::{PRESETS, PRESET_KEYS, SHARED_KEYS};
 
 pub(super) fn known_key(key: &str) -> bool {
+    if crate::keys::punctuation::punctuation(key).is_some() {
+        return true;
+    }
     let mut chars = key.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) => c.is_ascii_alphanumeric(),
@@ -21,7 +25,7 @@ pub(super) fn known_key(key: &str) -> bool {
     }
 }
 
-fn text_key(key: &str) -> bool {
+pub(super) fn text_key(key: &str) -> bool {
     let mut chars = key.chars();
     matches!((chars.next(), chars.next()), (Some(c), None) if !c.is_control() && !c.is_whitespace())
 }
@@ -68,9 +72,9 @@ fn binding(block: &Block) -> Result<UserBinding, String> {
             .map(|(_, v)| v.as_str())
     };
     let allowed: &[&str] = if block.table == "preset" {
-        &["name", "mods", "key", "action", "replaces"]
+        &["name", "mods", "key", "action", "replaces", "path"]
     } else {
-        &["key", "action", "replaces"]
+        &["key", "action", "replaces", "path"]
     };
     if let Some((name, _)) = block
         .fields
@@ -100,6 +104,11 @@ fn binding(block: &Block) -> Result<UserBinding, String> {
         .find(|(name, _)| *name == mods)
         .ok_or_else(|| format!("unknown mods {mods}"))?;
     let key = field("key").ok_or("missing key")?;
+    let key = if mods == "text" {
+        key
+    } else {
+        crate::keys::punctuation::punctuation(key).map_or(key, |(_, name)| name)
+    };
     let action = field("action").ok_or("missing action")?;
     if mods == "text" && !text_key(key) || mods != "text" && !known_key(key) {
         return Err(format!("unknown key {key}"));
@@ -109,6 +118,22 @@ fn binding(block: &Block) -> Result<UserBinding, String> {
         || action.contains(':') && !is_plugin_id(action)
     {
         return Err(format!("unreadable action {action}"));
+    }
+    let path = field("path");
+    if action == GOTO {
+        let path = path
+            .filter(|path| !path.is_empty())
+            .ok_or("goto requires a nonempty path")?;
+        if !(path.starts_with('/') || path == "~" || path.starts_with("~/"))
+            || path.chars().any(char::is_control)
+        {
+            return Err(
+                "goto path must be absolute, ~, or start with ~/, without control characters"
+                    .into(),
+            );
+        }
+    } else if path.is_some() {
+        return Err("path is only allowed for goto".into());
     }
     let replaces = field("replaces");
     if let Some(replaces) = replaces.filter(|id| builtin(id).is_none()) {
@@ -120,6 +145,7 @@ fn binding(block: &Block) -> Result<UserBinding, String> {
         mask,
         key: key.to_owned(),
         action: action.to_owned(),
+        path: path.map(str::to_owned),
         replaces: replaces.map(str::to_owned),
         line: block.line,
     })

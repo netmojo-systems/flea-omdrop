@@ -18,16 +18,16 @@ impl Shell {
         self.menu.providers.omdrop.active()
     }
 
-    // owly runs AirDrop when it is on PATH, else omdrop; the owly path comes back empty while Omdrop runs it.
+    // Omdrop runs AirDrop when native AWDL hardware and omdrop are present; else bundled flea-airdrop runs it.
     // A stack that stops running AirDrop is retired, so nothing it already asked for lands on the other.
     pub(super) fn airdrop_tools(
         &mut self,
-        (owly, omdrop): (&str, &str),
+        (flea, omdrop, native_awdl): (&str, &str, bool),
         side: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> String {
-        let omdrop = match omdrop::pick(owly, omdrop) {
+        let omdrop = match omdrop::pick(flea, omdrop, native_awdl) {
             Some(Tool {
                 stack: Stack::Omdrop,
                 path,
@@ -46,10 +46,35 @@ impl Shell {
             let retired = self.menu.providers.airdrop.retire();
             self.airdrop_acts(side, retired, window, cx);
         }
-        match omdrop.is_empty() {
-            true => owly.to_string(),
-            false => String::new(),
+        if omdrop.is_empty() {
+            flea.to_string()
+        } else {
+            String::new()
         }
+    }
+
+    // Settings can open before any file menu brought backend facts, so resolve Omdrop directly when AWDL is present.
+    pub(super) fn omdrop_discover_for_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.omdrop_active() {
+            return true;
+        }
+        if !self.menu.providers.airdrop.program.is_empty() {
+            return false;
+        }
+        if let Some(Tool {
+            stack: Stack::Omdrop,
+            path,
+        }) = omdrop::discover()
+        {
+            let side = self.focus_side;
+            self.airdrop_tools(("", &path, true), side, window, cx);
+            return true;
+        }
+        false
     }
 
     // The Off chosen during `on` is still the user's choice once Omdrop stops running AirDrop: Omdrop's `off` also ends a
@@ -93,7 +118,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let enabled = self.airdrop_enabled();
+        let enabled = self.settings.plugins.airdrop_enabled;
         self.omdrop_plugin(enabled, window, cx);
         if enabled && self.menu.providers.sides[side].row_on(Role::AirDrop) {
             let acts = self.menu.providers.omdrop.menu_opened(now_ms());
@@ -135,19 +160,19 @@ impl Shell {
         self.stack_acts(Origin::omdrop(side), acts, window, cx);
     }
 
-    // Receiving on the plugin's page: on runs `omdrop on`, Off runs `omdrop off`.
+    // Receiving on the plugin's page: Everyone/Contacts run `omdrop on [-e|-c]`, Off runs `omdrop off`.
     pub(super) fn omdrop_receiving(
         &mut self,
-        on: bool,
+        audience: &'static str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let catalog = self.locale.catalog.clone();
         let om = &mut self.menu.providers.omdrop;
-        let acts = if on {
-            om.turn_on(&catalog)
-        } else {
+        let acts = if audience == "off" {
             om.receiving_off()
+        } else {
+            om.turn_on_audience(Some(audience), &catalog)
         };
         let side = self.focus_side;
         self.stack_acts(Origin::omdrop(side), acts, window, cx);
@@ -193,12 +218,13 @@ impl Shell {
 
     // The Settings page asks Omdrop's status when it shows, so its facts are current.
     pub(super) fn omdrop_settings_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let enabled = self.airdrop_enabled();
+        let enabled = self.settings.plugins.airdrop_enabled;
         self.omdrop_plugin(enabled, window, cx);
         let acts = self.menu.providers.omdrop.ask_status();
         let side = self.focus_side;
         self.stack_acts(Origin::omdrop(side), acts, window, cx);
         self.airdrop_page(cx);
+        self.airdrop_refresh_host(window, cx);
     }
 
     // Omdrop keeps its folder itself, so the choice goes to `omdrop dir`; one chosen while another runs waits for it.

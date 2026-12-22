@@ -19,6 +19,7 @@ concurrency:
 
 env:
   RELEASE_REF: ${{ inputs.ref || github.ref_name }}
+  RUST_VERSION: "1.100.1"
 
 jobs:
   # Nothing downstream may publish a version, closure or file set the tree does not agree on.
@@ -93,13 +94,15 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: ubuntu-24.04
+            runner: instabox-large
           - arch: aarch64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     # The GPUI workspace tests and the release build ran past 30 minutes on hosted runners (Candidate run 41508630731).
     timeout-minutes: 120
     env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      FLEA_CARGO: mbx
       VERSION: ${{ needs.verify.outputs.version }}
       ARCH: ${{ matrix.arch }}
     steps:
@@ -111,22 +114,42 @@ jobs:
       # A master commit, because dtolnay recreates the version branches and orphans a commit pinned from one.
       - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # master, 2026-09-12
         with:
-          toolchain: 1.100.1
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - uses: jdx/mr-boxington-action@b150db08a5c8bee93ac1dd6a04088a542b425718 # v1.10.1
+        with:
+          backend: github
+          version: "2.2.0"
+          cache-generation: build-v1
+          cache-key-suffix: build-${{ matrix.arch }}
+          raise-dirty-page-limits: "false"
 
       # bsdtar, gio, libvulkan.so.1 and bwrap are what the suite calls beyond coreutils; it must run as a non-root user.
       - name: Install what GPUI and the test suite need
         run: packaging/flea-release-build install-deps
 
+      - name: Enable bubblewrap on snapshot-restored VMs
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          # Snapshot-restored VMs (e.g. instabox-large) bind-mount a tmpfs over
+          # /proc/sys/kernel/random/boot_id, which causes Linux fs_fully_visible()
+          # to reject unprivileged bwrap --proc /proc with EPERM. Unmounting it
+          # reveals the kernel's own boot_id and restores full bwrap support.
+          if grep -q ' /proc/sys/kernel/random/boot_id ' /proc/self/mountinfo; then
+            sudo -n umount /proc/sys/kernel/random/boot_id
+            bwrap --unshare-all --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --ro-bind-try /lib64 /lib64 --proc /proc --dev /dev -- true
+          fi
+
       # The debug flea-gui build outgrew the arm runner's memory and the runner was shut down (run 41513658726).
       - name: Add swap for the debug GPUI build
+        if: matrix.arch == 'aarch64'
         run: |
           free -h && df -h /
           sudo fallocate -l 8G /flea-swap && sudo chmod 600 /flea-swap
           sudo mkswap /flea-swap >/dev/null && sudo swapon /flea-swap && free -h
 
       - name: Test
-        env:
-          CARGO_PROFILE_DEV_DEBUG: line-tables-only
         run: packaging/flea-release-build test
 
       - name: Build
@@ -273,3 +296,69 @@ jobs:
             gh release create update-feed dist/stable.json --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" --latest=false --title "Update Feed" --notes "Machine-readable release feed metadata for Flea standalone updates."
           fi
           echo "published update-feed/stable.json for $tag"
+
+  # Attests release tarballs and signs packslip.sigstore.json without release write access.
+  packslip:
+    needs: [verify, release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - id: slip
+        uses: jdx/packslip@9c99dc0dc4b5607684826dfbb1ffbb1cb27f2041 # v1.12.1
+        with:
+          download: >-
+            flea-v${{ needs.verify.outputs.version }}-linux-x86_64.tar.gz
+            flea-v${{ needs.verify.outputs.version }}-linux-aarch64.tar.gz
+          tag: ${{ env.RELEASE_REF }}
+          version: ${{ needs.verify.outputs.version }}
+          commit: ${{ needs.verify.outputs.sha }}
+          bin: "flea flea-gui"
+          resources: |
+            cli-spec/usage/flea=repo:packaging/flea.usage.kdl
+          attest: "true"
+          upload: "false"
+          out: packslip-out
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: flea-packslip
+          path: ${{ steps.slip.outputs.bundle }}
+          if-no-files-found: error
+
+  # Uploads the signed packslip bundle in an isolated job holding contents: write.
+  packslip-upload:
+    needs: [verify, packslip]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: flea-packslip
+          path: packslip-out
+
+      - name: Upload packslip.sigstore.json to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_REF"
+          bundle="packslip-out/packslip.sigstore.json"
+          [ -f "$bundle" ] || { echo "::error::missing $bundle"; exit 1; }
+          published=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          if grep -qxF "packslip.sigstore.json" <<< "$published"; then
+            echo "::error::$tag already carries packslip.sigstore.json; delete it by hand to replace it on purpose"
+            exit 1
+          fi
+          gh release upload "$tag" "$bundle" --repo "$GITHUB_REPOSITORY"
+          echo "uploaded packslip.sigstore.json to $tag"

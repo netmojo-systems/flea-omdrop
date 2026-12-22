@@ -8,25 +8,20 @@ pub(super) fn name(row: &Row) -> &'static str {
     }
     match row.id.as_str() {
         "updateFlea" if row.kind == Kind::Check => "package",
-        "view" => "layout",
         "addressBar" => "breadcrumbs",
         "columnsLimit" => "column-limit",
         "highlightToday" => "calendar-day",
-        "emptyFolderRotate" => "rotate",
         "openFoldersWhileDragging" => "folder-pointer",
-        "rememberSort" => "sort-check",
+        "rememberPerFolder" => "sort-check",
         "escapeUp" => "corner-up",
         "startIn" => "launch",
         "startFolder" => "pin",
         "newTab" => "tab-new",
         "openMode" => "mouse",
-        "clickRename" => "text-cursor",
-        "places.driveSize" => "gauge",
-        "places.trashCount" => "hash",
+        "scrollKeepsCursor" => "text-cursor",
+        "places.sizesAndCounts" => "gauge",
         "places.showUnmounted" => "eject",
-        "places.nearbyHosts" => "server",
-        "places.autoHide" => "collapse",
-        "places.rail" => "sidebar",
+        "places.sidebar" => "sidebar",
         "places.sidebarWidth" => "panel-width",
         "trashAutoEmpty" => "timer",
         "preview.list" => "preview",
@@ -34,25 +29,11 @@ pub(super) fn name(row: &Row) -> &'static str {
         "preview.column" => "preview-column",
         "preview.loadOn" => "eye-clock",
         "preview.thumbSize" => "maximize",
-        "preview.thumbNetwork" => "share-folder",
-        "preview.thumbPhone" => "smartphone",
-        "preview.thumbUsb" => "usb",
-        "preview.ctrlZoom" => "zoom-in",
+        "preview.externalThumbnails" => "usb",
         "delete" => "trash-x",
-        "openwith" => "window-arrow",
         "openAgent" => "message",
-        "copyto" => "folder-copy",
-        "makeExecutable" => "file-play",
         "copyAs" => "clipboard-list",
-        "flashDrive" => "drive-write",
-        "sharelink" => "link",
-        "placeMenu" => "pin-list",
-        "toggleHidden" => "eye-switch",
-        "toggleLangMarks" => "file-code",
-        "extThumbs" => "images",
-        "pasteAs" => "clipboard-link",
         "keyHints" => "key",
-        "tags" => "tags",
         "open" => "folder-open",
         "run" => "play-circle",
         "updates.autoCheck" => "refresh",
@@ -63,9 +44,9 @@ pub(super) fn name(row: &Row) -> &'static str {
         "column:mode" => "keyhole",
         "column:size" => "ruler",
         "column:date" => "calendar",
+        "column:created" => "calendar-plus",
         "column:kind" => "shapes",
         "backView" | "backAbout" => "arrow-left",
-        "trash" => "trash-in",
         _ => row.glyph,
     }
 }
@@ -74,21 +55,24 @@ pub(super) fn name(row: &Row) -> &'static str {
 macro_rules! option {
     ($name:literal, $path:literal) => {
         (
-            SharedString::new_static(concat!("flea-settings:", $name)),
+            concat!("flea-settings:", $name),
             concat!(
                 r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter"><path d=""#,
                 $path,
                 r#""/></svg>"#
-            ).as_bytes(),
+            )
+            .as_bytes(),
         )
     };
 }
 
 pub(super) fn svg(name: &str) -> Option<(SharedString, &'static [u8])> {
-    Some(match name {
-        "server" | "smartphone" | "eject" | "hash" => return crate::g2::rail_places::rows::glyph::svg(name),
+    if matches!(name, "server" | "smartphone" | "eject" | "hash") {
+        return crate::g2::rail_places::rows::glyph::svg(name);
+    }
+    let (key, data): (&'static str, &'static [u8]) = match name {
         "icon-pack" => option!("icon-pack", "M3 4h18v16H3z M7 8h3v3H7z M14 8h3v3h-3z M7 14h3v3H7z M14 14h3v3h-3z"),
-        "folder-icon" => option!("folder-icon", "M3 5h7l2 3h9v12H3z M12 11v6 M9 14h6"),
+        "folder-icon" => option!("folder-icon", "M2 20V3h6l2 3h12v14H2z M5 20l6-6 6 6 M16 11h.01"),
         "open-icon-folder" => option!("open-icon-folder", "M3 19V5h7l2 3h5 M3 19l4-8h14l-4 8z M11 14h5"),
         "file-browser" => option!("file-browser", "M3 4h18v16H3z M3 9h18 M9 9v11"),
         "arrow-right" => option!("arrow-right", "M5 12H19 M12 19l7-7-7-7"),
@@ -97,6 +81,7 @@ pub(super) fn svg(name: &str) -> Option<(SharedString, &'static [u8])> {
         "bug" => option!("bug", "M7 9h10v7a5 5 0 0 1-10 0z M9 9V6h6v3 M8 3l2 3 M16 3l-2 3 M3 8l4 3 M21 8l-4 3 M3 14h4 M17 14h4 M3 20l4-3 M21 20l-4-3"),
         "calendar" => option!("calendar", "M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4 M8 15h8"),
         "calendar-day" => option!("calendar-day", "M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4 M10 14h4v3h-4z"),
+        "calendar-plus" => option!("calendar-plus", "M3 5h18v16H3z M3 10h18 M8 3v4 M16 3v4 M12 13v5 M9.5 15.5h5"),
         "clipboard-link" => option!("clipboard-link", "M8 5H4v16h10 M9 3h6v4H9z M15 16l4-4 M11 15l-1 1a3 3 0 0 0 4 4l2-2 M16 10l2-2a3 3 0 0 1 4 4l-1 1"),
         "clipboard-list" => option!("clipboard-list", "M8 5H4v16h16V5h-4 M9 3h6v4H9z M8 12h8 M8 16h6"),
         "collapse" => option!("collapse", "M3 3h18v18H3z M9 3v18 M16 9l-3 3 3 3"),
@@ -126,13 +111,11 @@ pub(super) fn svg(name: &str) -> Option<(SharedString, &'static [u8])> {
         "preview-grid" => option!("preview-grid", "M3 3h18v18H3z M14 3v18 M6 6h5v4H6z M6 14h5v4H6z"),
         "play-circle" => option!("play-circle", "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M10 8l6 4-6 4z"),
         "refresh" => option!("refresh", "M3 10a9 9 0 0 1 16-4l2 3 M21 4v5h-5 M21 14a9 9 0 0 1-16 4l-2-3 M3 20v-5h5"),
-        "rotate" => option!("rotate", "M4 11a8 8 0 1 1 2 7 M4 5v6h6"),
         "ruler" => option!("ruler", "M3 15L15 3l6 6-12 12z M7 11l3 3 M11 7l3 3 M15 3l3 3"),
         "shapes" => option!("shapes", "M7 3l5 8H2z M4 15h6v6H4z M14 16a4 4 0 1 0 8 0 4 4 0 1 0-8 0"),
         "share-folder" => option!("share-folder", "M3 14V4h7l2 3h9v7z M12 14v5 M4 19h16 M4 18v2 M20 18v2"),
         "sort-check" => option!("sort-check", "M3 5h17 M3 11h10 M3 17h5 M12 17l3 3 6-7"),
         "tab-new" => option!("tab-new", "M3 19V5h12v6 M3 19h8 M17 13v8 M13 17h8"),
-        "tags" => option!("tags", "M2 4h8l9 9-8 8-9-9z M6 8h.3 M15 4l7 7"),
         "text-cursor" => option!("text-cursor", "M8 3h8 M12 3v18 M8 21h8 M7 7H3v10h4 M17 7h4v10h-4"),
         "timer" => option!("timer", "M4 14a8 8 0 1 0 16 0 8 8 0 1 0-16 0 M10 2h4 M12 10v4l3 2 M18 8l2-2"),
         "trash-in" => option!("trash-in", "M4 8h16l-2 13H6z M12 2v11 M9 10l3 3 3-3"),
@@ -141,7 +124,8 @@ pub(super) fn svg(name: &str) -> Option<(SharedString, &'static [u8])> {
         "window-arrow" => option!("window-arrow", "M12 4H3v16h18v-8 M3 9h7 M13 12l8-8 M16 4h5v5"),
         "zoom-in" => option!("zoom-in", "M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0 M15 15l6 6 M7 10h6 M10 7v6"),
         _ => return None,
-    })
+    };
+    Some(crate::glyph_cut::styled(key, data))
 }
 
 #[cfg(test)]
@@ -192,6 +176,30 @@ mod tests {
                 }
             }
         }
-        assert!(masks.len() >= 100 * 3);
+        assert!(masks.len() >= 60 * 3);
+    }
+
+    #[test]
+    fn rounded_settings_marks_style_option_icons_and_their_neighbors_together() {
+        use crate::g2::settings_pages::glyphs::svg as settings_svg;
+        use crate::glyph_cut;
+        use flea::jsondoc::parse;
+
+        glyph_cut::follow_settings(&parse(r#"{"display":{"hyprlandIcons":true}}"#).unwrap());
+        glyph_cut::follow_corner(6.);
+        for name in [
+            "eye",
+            "eye-off",
+            "lock",
+            "folder-icon",
+            "eye-switch",
+            "file-code",
+        ] {
+            let (key, data) = settings_svg(name).unwrap();
+            assert!(key.as_ref().ends_with("+round"), "{name}: {key}");
+            let text = std::str::from_utf8(data).unwrap();
+            assert!(text.contains(r#"stroke-linecap="round""#), "{name}: {text}");
+        }
+        glyph_cut::follow_settings(&parse("{}").unwrap());
     }
 }

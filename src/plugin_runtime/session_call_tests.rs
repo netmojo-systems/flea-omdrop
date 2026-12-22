@@ -20,6 +20,9 @@ fn queued_cancellation_reports_stopped_and_unexpected_disconnect_remains_a_failu
             drop(call);
         });
         let runtime = Runtime(Arc::new(Inner {
+            folder: Default::default(),
+            identity: String::new(),
+            revision: String::new(),
             requests,
             stop,
             settings_gen: AtomicU64::new(0),
@@ -38,6 +41,9 @@ fn a_busy_worker_is_woken_once_for_the_latest_settings() {
     let (requests, receive) = mpsc::sync_channel(1);
     let pending_settings = Arc::new(Mutex::new(None));
     let runtime = Runtime(Arc::new(Inner {
+        folder: Default::default(),
+        identity: String::new(),
+        revision: String::new(),
         requests,
         settings_gen: AtomicU64::new(0),
         stop: Arc::new(Stop::new()),
@@ -48,8 +54,8 @@ fn a_busy_worker_is_woken_once_for_the_latest_settings() {
         timeout: Duration::from_secs(1),
     }));
     let settings = |value| Json::Obj(vec![("receiving".into(), Json::Bool(value))]);
-    runtime.refresh_settings(|| settings(false)).unwrap();
-    runtime.refresh_settings(|| settings(true)).unwrap();
+    runtime.refresh_settings(|| Ok(settings(false))).unwrap();
+    runtime.refresh_settings(|| Ok(settings(true))).unwrap();
     assert!(matches!(receive.try_recv(), Ok(Message::Wake)));
     assert!(matches!(receive.try_recv(), Err(mpsc::TryRecvError::Empty)));
     assert_eq!(
@@ -75,15 +81,15 @@ done
     );
     let runtime = Runtime::new(config(&dir, &script));
     let (greeting, generation) = runtime
-        .begin_call(|| Greeting::Sync {
+        .begin_call(|| Ok(Greeting::Sync {
             settings: parse(r#"{"n":3}"#).unwrap(),
             refresh_only: false,
-        })
+        }))
         .unwrap()
         .unwrap();
     // Queue Wake while the older call owns busy, but before it has entered the request channel.
     runtime
-        .refresh_settings(|| parse(r#"{"n":9}"#).unwrap())
+        .refresh_settings(|| parse(r#"{"n":9}"#))
         .unwrap();
     let run = parse(r#"{"op":"run","action":"run","paths":[],"settings":{"n":3}}"#).unwrap();
     runtime
@@ -130,7 +136,73 @@ done
     let run = parse(r#"{"op":"run","action":"run","paths":[]}"#).unwrap();
     let started = Instant::now();
     runtime
-        .call_with_settings(Some(run), || parse(r#"{"n":9}"#).unwrap(), &mut |_| {})
+        .call_with_settings(Some(run), || parse(r#"{"n":9}"#), &mut |_| {})
         .unwrap();
     assert!(started.elapsed() > runtime.0.timeout);
+}
+
+#[test]
+fn streaming_progress_outlives_both_initial_deadlines_and_keeps_only_the_latest() {
+    let dir = TestDir::new("plugin-heartbeats");
+    let script = r#"#!/bin/sh
+read hello
+echo '{"op":"ready"}'
+read request
+i=0
+while [ "$i" -lt 3600 ]; do
+    printf '{"op":"progress","done":%d,"total":3600}\n' "$i"
+    i=$((i + 1))
+    if [ $((i % 300)) -eq 0 ]; then sleep 0.3; fi
+done
+echo '{"op":"done"}'
+"#;
+    let mut config = config(&dir, script);
+    config.ready_timeout = Duration::from_secs(1);
+    config.request_timeout = Duration::from_millis(750);
+    let runtime = Runtime::new(config);
+    let mut frames = 0;
+    let run = parse(r#"{"op":"run","action":"run","paths":[]}"#).unwrap();
+    let reply = runtime.request_stream(run, &mut |_| frames += 1).unwrap();
+    assert_eq!(frames, 3600);
+    assert_eq!(reply.progress.len(), 1);
+    assert_eq!(
+        reply.progress[0].get("done").and_then(Json::as_f64),
+        Some(3599.0)
+    );
+}
+
+#[test]
+fn a_partial_frame_after_valid_progress_cannot_keep_a_transfer_alive() {
+    let dir = TestDir::new("plugin-stall");
+    let script = r#"#!/bin/sh
+read hello
+echo '{"op":"ready"}'
+read request
+echo '{"op":"progress","done":0,"total":1}'
+while :; do printf ' '; sleep 0.05; done
+"#;
+    let mut config = config(&dir, script);
+    config.request_timeout = Duration::from_millis(300);
+    let runtime = Runtime::new(config);
+    let run = parse(r#"{"op":"run","action":"run","paths":[]}"#).unwrap();
+    assert_eq!(runtime.request(run).unwrap_err(), "plugin timed out");
+}
+
+#[test]
+fn fractional_progress_fails_before_streaming() {
+    let dir = TestDir::new("plugin-fractional-progress");
+    let script = r#"#!/bin/sh
+read hello
+echo '{"op":"ready"}'
+read request
+echo '{"op":"progress","done":1.0000000000000001,"total":1}'
+echo '{"op":"done"}'
+read next
+"#;
+    let runtime = Runtime::new(config(&dir, script));
+    let run = parse(r#"{"op":"run","action":"run","paths":[]}"#).unwrap();
+    let mut frames = 0;
+    let result = runtime.request_stream(run, &mut |_| frames += 1);
+    assert_eq!(frames, 0);
+    assert_eq!(result.unwrap_err(), "invalid plugin progress");
 }

@@ -64,7 +64,7 @@ fn st2_gui_view_draws_the_list_and_its_keys_reach_the_wire(cx: &mut TestAppConte
     cx.simulate_keystrokes("down space");
     assert_eq!(
         wire.last(),
-        r#"{"c":"plugins","op":"enable","id":2,"plugin":"flea.shelf"}"#
+        r#"{"c":"plugins","op":"enable","id":2,"plugin":"flea.shelf","expectedIdentity":"builtin"}"#
     );
     cx.simulate_keystrokes("down enter");
     assert_eq!(title(&entity, cx), "LocalSend");
@@ -117,7 +117,7 @@ fn st2_gui_view_a_click_opens_a_row_and_a_click_on_its_box_only_toggles(cx: &mut
     cx.simulate_click(point(px(411.), y), Modifiers::none());
     assert_eq!(
         wire.last(),
-        r#"{"c":"plugins","op":"disable","id":2,"plugin":"flea.localsend"}"#
+        r#"{"c":"plugins","op":"disable","id":2,"plugin":"flea.localsend","expectedIdentity":"builtin"}"#
     );
     assert_eq!(
         title(&entity, cx),
@@ -191,11 +191,11 @@ fn vf4_plugins_heading_uses_the_board_line_box(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn visual_geometry_plugins_heading_moves_without_moving_rows(cx: &mut TestAppContext) {
+fn visual_geometry_plugins_heading_starts_at_the_board_padding(cx: &mut TestAppContext) {
     let (entity, _, _, cx) = pane(cx);
     cx.update(|_, cx| entity.update(cx, |pane, cx| pane.receive(&listing(1, builtins("{}")), cx)));
     draw(cx);
-    // Probe rectangle sample: "14 17 56 14.4" (x y width height).
+    // Probe rectangle sample: "14 16 56 14.4" (x y width height).
     let rect = |id| {
         entity
             .read_with(cx, |pane, _| pane.probe.rect(id))
@@ -206,8 +206,8 @@ fn visual_geometry_plugins_heading_moves_without_moving_rows(cx: &mut TestAppCon
     let heading = rect("heading:plugins.installed");
     assert_eq!(heading.len(), 4, "heading's painted text is measured");
     assert_eq!(
-        heading[1], 17.,
-        "16 px top padding plus 1 px text displacement"
+        heading[1], 16.,
+        "the heading starts at the 16 px top padding"
     );
     let row = rect("row:flea.shelf");
     assert!(
@@ -305,7 +305,8 @@ fn mounted_plugins_follow_settings_size_and_keep_long_labels_clear_of_targets(
         let plugin = cx.new(|cx| PluginsPane::new(catalog, sent, tokens(), 8., cx));
         plugin.update(cx, |pane, cx| {
             let mut local = checksums(true, None);
-            local.manifest.name = "Prüfsummen für die ausgewählten Dateien vergleichen".repeat(3);
+            local.manifest.name =
+                "Pr\u{fc}fsummen f\u{fc}r die ausgew\u{e4}hlten Dateien vergleichen".repeat(3);
             pane.receive(&listing(1, vec![local]), cx);
         });
         cx.observe(&plugin, |_, _, cx| cx.notify()).detach();
@@ -316,6 +317,8 @@ fn mounted_plugins_follow_settings_size_and_keep_long_labels_clear_of_targets(
     cx.simulate_resize(size(px(920.), px(760.)));
     cx.update(|_, cx| cx.set_global(HoverWash(true)));
     let plugins = settings.read_with(cx, |view, _| view.plugins.clone().unwrap());
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
     for base in [10, 20, 14] {
         settings.update(cx, |view, cx| {
             view.typeface = Typeface::omarchy_default().at_base(base);
@@ -324,7 +327,7 @@ fn mounted_plugins_follow_settings_size_and_keep_long_labels_clear_of_targets(
         cx.run_until_parked();
         draw(cx);
         let scale = settings.read_with(cx, |view, _| view.panel.scale);
-        let (row, check, heading) = plugins.read_with(cx, |pane, _| {
+        let (row, check, heading, title) = plugins.read_with(cx, |pane, _| {
             let bounds = |id| pane.probe.bounds(id).unwrap();
             let row = bounds("row:mtorvik.checksums");
             let slot = bounds("fact-test:1:1");
@@ -333,14 +336,15 @@ fn mounted_plugins_follow_settings_size_and_keep_long_labels_clear_of_targets(
             let chevron = bounds("fact-test:1:4");
             assert_eq!(row.size.height, px(scale.row));
             assert_eq!(slot.size.width, px(scale.of(19.)));
-            assert_eq!(check.size, size(px(scale.of(18.)), px(scale.of(18.))));
+            let height = crate::controls::even_px(scale.of(18.));
+            assert_eq!(check.size, size(px((height * 1.6).round()), px(height)));
             assert_eq!(chevron.size.width, px(scale.of(19.)));
             assert!(label.right() + px(scale.of(9.)) <= check.left());
             assert!(chevron.right() <= row.right() - px(scale.of(14.)));
             let title = bounds("heading:plugins.installed");
             let caption = f32::from(pane.input_typeface.caption);
             assert!((f32::from(title.size.height) - 1.2 * caption).abs() <= 1.);
-            (row, check, bounds("row:plugins.installed"))
+            (row, check, bounds("band:plugins.installed"), title)
         });
         cx.simulate_mouse_move(row.center(), None, Modifiers::none());
         draw(cx);
@@ -352,10 +356,16 @@ fn mounted_plugins_follow_settings_size_and_keep_long_labels_clear_of_targets(
                     .any(|quad| quad.bounds == bounds && quad.background.as_solid() == Some(fill))
             };
             let factor = window.scale_factor();
-            assert!(painted(
-                heading.scale(factor),
-                tokens().accent.opacity(0.18)
-            ));
+            let wash = crate::controls::row_wash(tokens().controls, true, false);
+            let band = window
+                .painted_quads()
+                .into_iter()
+                .find(|quad| {
+                    quad.bounds == heading.scale(factor) && quad.background.as_solid() == Some(wash)
+                })
+                .expect("the focus wash covers the heading band");
+            assert_eq!(band.corner_radii.top_right.0, 0.);
+            assert!((band.bounds.center().y.0 / factor - f32::from(title.center().y)).abs() <= 1.);
             assert!(painted(row.scale(factor), tokens().hover()));
         });
         if base == 14 {

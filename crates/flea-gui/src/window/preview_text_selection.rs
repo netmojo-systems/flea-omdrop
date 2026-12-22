@@ -176,6 +176,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_pending_input();
+        self.retire_cursor_waits(cx);
         self.middle_tab_pointer(event, window, cx);
         if event.button != MouseButton::Left
             || self.jobs_card_at(event.position, cx)

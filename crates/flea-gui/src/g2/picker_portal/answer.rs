@@ -6,8 +6,9 @@ use flea::ui_logic_picker_portal::{
 use gpui::Context;
 
 impl Picker {
-    fn composing(&self, cx: &gpui::App) -> bool {
+    pub(super) fn composing(&self, cx: &gpui::App) -> bool {
         self.find.entry.marked.is_some()
+            || self.search.owner.entry.borrow().marked.is_some()
             || self.browse.path_view(cx).read(cx).entry.marked.is_some()
             || self
                 .browse
@@ -27,6 +28,12 @@ impl Picker {
             location: &self.listing.location,
             listing_loading: self.listing.state == "loading",
             cursor_file: self.listing.cursor_file.as_deref(),
+            search_active: self.search.owner.session.owes_relist(),
+            search_target: self
+                .search
+                .current()
+                .then_some(self.listing.search_target.as_deref())
+                .flatten(),
             save_name: &self.listing.save_name,
             review: self.review.as_ref(),
             review_asked: self.review_asked,
@@ -34,7 +41,7 @@ impl Picker {
     }
 
     pub fn can_accept(&self) -> bool {
-        logic::can_accept(&self.accept_state())
+        !self.folder_busy() && logic::can_accept(&self.accept_state())
     }
 
     // PickerSave.qml's status line in the collision review, with the wrap joints it draws.
@@ -55,10 +62,11 @@ impl Picker {
     }
 
     pub fn accept(&mut self, cx: &mut Context<Self>) {
-        if self.answered() || self.composing(cx) {
+        if self.answered() || self.folder_busy() || self.composing(cx) {
             return;
         }
-        match logic::accept_step(&self.accept_state()) {
+        let state = self.accept_state();
+        match logic::accept_step(&state) {
             AcceptStep::Busy | AcceptStep::Reviewing | AcceptStep::Nothing => {}
             AcceptStep::SaveNameEmpty => self.say_key("picker.portal.save_name_empty", false, cx),
             AcceptStep::SaveNameRefused => {
@@ -80,7 +88,7 @@ impl Picker {
 
     // Replace is the only answer that overwrites; nothing but its own activation arrives here.
     pub fn replace(&mut self, cx: &mut Context<Self>) {
-        if self.composing(cx) {
+        if self.answered() || self.folder_busy() || self.composing(cx) {
             return;
         }
         if logic::replace_allowed(&self.accept_state()) {

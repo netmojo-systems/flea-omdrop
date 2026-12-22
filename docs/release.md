@@ -15,9 +15,10 @@ release fields, so a change to `PKGBUILD` reaches users only through the same ch
 
 ## Cutting a release
 
-1. The tree records the version in five files: `version` in `Cargo.toml` and
-   `crates/flea-gui/Cargo.toml`, `pkgver` in `PKGBUILD` and `packaging/flea-bin/PKGBUILD`, and
-   `"version"` in `shelf/manifest.json`. The release workflow refuses a tag where `Cargo.toml`,
+1. The tree records the version in six files: `version` in `Cargo.toml`,
+   `crates/flea-gui/Cargo.toml`, and `crates/flea-airdrop/Cargo.toml`, `pkgver` in `PKGBUILD` and
+   `packaging/flea-bin/PKGBUILD`, and `"version"` in `shelf/manifest.json` (plus the top `<release>`
+   entry in `packaging/com.thisisgm.flea.metainfo.xml`). The release workflow refuses a tag where `Cargo.toml`,
    `PKGBUILD`, and `packaging/flea-bin/PKGBUILD` disagree. `Cargo.lock` follows the Cargo manifests
    on the next `cargo build`, and `--locked` fails until it is updated. `cargo test` refuses a tree
    where `shelf/manifest.json` differs from `Cargo.toml`, so the build job stops before anything is
@@ -59,7 +60,7 @@ Then the workflow runs four jobs, in order:
   `tests/figure-package.sh` verifies the packaged file layout. It also resolves the tag to its
   commit, `refs/tags/X` and never a branch of the same name, and every later job checks out that
   commit.
-- **build**, twice, on `ubuntu-24.04` and on `ubuntu-24.04-arm`. Each runs
+- **build**, twice, on `instabox-large` (Ubuntu 24.04 x86_64) and on `ubuntu-24.04-arm`. Each runs
   `packaging/flea-release-build test` (`cargo test --locked --workspace --no-fail-fast`), builds
   the release binaries, and stages `flea-vX.Y.Z-linux-<arch>.tar.gz` with
   `packaging/flea-bin-tarball`, which refuses a binary of the wrong architecture or one that prints

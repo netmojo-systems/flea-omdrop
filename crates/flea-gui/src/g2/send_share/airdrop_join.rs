@@ -1,5 +1,6 @@
-//! The window's AirDrop: each Act carried out, and the menu and page owly's runs (airdrop_run.rs) feed.
+//! The window's AirDrop: each Act carried out, and the menu and page the CLI runs (airdrop_run.rs) feed.
 use super::airdrop::Act;
+use super::airdrop_config::ConfigChange;
 use super::airdrop_run::Origin;
 use super::join::now_ms;
 use super::seams::Action;
@@ -11,14 +12,13 @@ use flea::ui_logic_send_share::providers::Role;
 use gpui::{Context, Window};
 use std::process::{Command, Stdio};
 
-// The name Apple devices see, owly's default: this computer's host name.
 fn host_name() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .map(|s| s.trim().to_string())
         .unwrap_or_default()
 }
 
-fn downloads() -> String {
+pub(super) fn downloads() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     let config = flea::userfile::config_home()
         .unwrap_or_else(|_| std::path::PathBuf::from(&home).join(".config"));
@@ -37,29 +37,40 @@ fn download_dir(body: &str, home: &str) -> String {
 }
 
 impl Shell {
-    // The folder received files go to: the page's choice, else Downloads.
+    // The saved destination for a new receiver and the Settings page's fallback.
     pub(crate) fn airdrop_folder(&self) -> String {
+        if let Some(folder) = self.menu.providers.airdrop.queries.configured_dir() {
+            return folder.to_owned();
+        }
         let mut plugins = self.declared_menu_plugins("send-target");
         plugins
             .find(|p| p.manifest.id == AIRDROP)
             .and_then(saved_folder)
-            .unwrap_or_else(downloads)
+            .unwrap_or_else(|| {
+                let folder = &self.menu.providers.airdrop.downloads;
+                if folder.is_empty() {
+                    format!("{}/Downloads", std::env::var("HOME").unwrap_or_default())
+                } else {
+                    folder.clone()
+                }
+            })
     }
 
-    // The facts of a file menu just opened: owly's or Omdrop's path, then doctor and a browse while the row shows.
+    // The facts of a file menu just opened: Omdrop when native AWDL is present, else bundled flea-airdrop.
     pub(super) fn airdrop_facts(
         &mut self,
         side: usize,
-        (owly, omdrop): (&str, &str),
+        tools: (&str, &str, bool),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let owly = self.airdrop_tools((owly, omdrop), side, window, cx);
+        let program = self.airdrop_tools(tools, side, window, cx);
         if self.omdrop_active() {
             return self.omdrop_menu_opened(side, window, cx);
         }
-        self.menu.providers.airdrop.facts(&owly);
+        self.menu.providers.airdrop.facts(&program);
         if self.menu.providers.sides[side].row_on(Role::AirDrop) {
+            self.airdrop_status(false, window, cx);
             let menus = self.menu.providers.airdrop.menus;
             self.airdrop_look(window, cx, move |shell, seen, window, cx| {
                 let acts = (shell.menu.providers.airdrop).menu_looked(now_ms(), seen, menus);
@@ -70,7 +81,6 @@ impl Shell {
 
     // A shut menu stops the browse; nothing else runs behind it.
     pub(super) fn airdrop_menu_closed(&mut self) {
-        // Omdrop's flag follows every close, so an Omdrop that takes over again starts no lookup behind a shut menu.
         self.menu.providers.omdrop.menu_closed();
         if self.omdrop_active() {
             return;
@@ -94,7 +104,6 @@ impl Shell {
         self.airdrop_acts(side, said, window, cx);
     }
 
-    // Acts owly's state asked for.
     pub(crate) fn airdrop_acts(
         &mut self,
         side: usize,
@@ -102,14 +111,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let from = Origin {
-            side,
-            stack: Stack::Owly,
-        };
-        self.stack_acts(from, acts, window, cx);
+        self.stack_acts(
+            Origin {
+                side,
+                stack: Stack::Flea,
+            },
+            acts,
+            window,
+            cx,
+        );
     }
 
-    // Each run started goes back to the stack that asked for it, even once the other stack runs AirDrop.
     pub(super) fn stack_acts(
         &mut self,
         from: Origin,
@@ -117,7 +129,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.airdrop_write(cx);
+        if from.stack == Stack::Flea {
+            self.airdrop_write(cx);
+        }
         for act in acts {
             match act {
                 Act::Doctor(generation, argv) => {
@@ -135,29 +149,31 @@ impl Shell {
                     self.airdrop_page(cx);
                 }
                 Act::AskStop => self.airdrop_ask_stop(cx),
+                Act::StopReceiver => self.airdrop_config(ConfigChange::Stop, window, cx),
+                Act::ReconcileFolder if self.settings.plugins.airdrop_enabled => {
+                    self.airdrop_reconcile(window, cx);
+                }
+                Act::ReconcileFolder => {}
                 Act::StatusLater(token, ms) => {
                     self.omdrop_status_later(from, token, ms, window, cx)
                 }
-                Act::CutShort => self.menu.providers.airdrop_pids.cut_short(),
             }
         }
-        self.airdrop_watch(window, cx);
+        if from.stack == Stack::Flea {
+            self.airdrop_watch(window, cx);
+        }
     }
 
-    // The plugin is switched on in Settings.
-    pub(super) fn airdrop_enabled(&self) -> bool {
-        self.declared_menu_plugins("send-target")
-            .any(|p| p.manifest.id == AIRDROP)
-    }
-
-    // The row shows only while owly is there, the plugin on and the Wi-Fi able, as board 0401-airdrop-menu draws it.
+    // The row shows only while the CLI is present, the plugin on and the Wi-Fi able, as board 0401-airdrop-menu draws it.
     pub(crate) fn airdrop_context(&self, side: usize, context: &mut MenuContext) {
-        let air = &self.menu.providers.airdrop;
-        let row_on =
-            self.airdrop_enabled() && self.menu.providers.sides[side].row_on(Role::AirDrop);
+        let declared = self
+            .declared_menu_plugins("send-target")
+            .any(|p| p.manifest.id == AIRDROP);
+        let row_on = declared && self.menu.providers.sides[side].row_on(Role::AirDrop);
         if self.omdrop_active() {
             return self.omdrop_context(row_on, context);
         }
+        let air = &self.menu.providers.airdrop;
         context.airdrop_installed = row_on && air.ready();
         context.airdrop_on = air.on();
         context.airdrop_devices = air.devices();
@@ -182,10 +198,14 @@ impl Shell {
                     .as_ref()
                     .and_then(|host| host.backend.as_ref());
                 let wire = super::join::Pipe(backend);
-                (self.menu.providers.airdrop).send(&wire, peer, paths, &catalog)
+                self.menu
+                    .providers
+                    .airdrop
+                    .send(&wire, peer, paths, &catalog)
             }
             None if leaf == flea::ui_logic_context_menus::airdrop::TURN_ON => {
                 let folder = self.airdrop_folder();
+                self.menu.providers.airdrop.audience = None;
                 self.airdrop_turn_on(side, &folder, window, cx);
                 Vec::new()
             }
@@ -194,37 +214,21 @@ impl Shell {
         self.airdrop_acts(side, acts, window, cx);
     }
 
-    // Receiving on the plugin's page: Everyone for 10 Minutes turns the radio on, Off turns it off.
-    pub(crate) fn airdrop_receiving(
-        &mut self,
-        on: bool,
-        folder: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.omdrop_active() {
-            return self.omdrop_receiving(on, window, cx);
-        }
-        let side = self.focus_side;
-        if on {
-            self.airdrop_turn_on(side, folder, window, cx);
-        } else {
-            let acts = self.menu.providers.airdrop.turn_off();
-            self.airdrop_acts(side, acts, window, cx);
-        }
-    }
-
-    // Receiving On withdraws an Off asked of the machine's owner and reads its radio off the window's thread first.
-    fn airdrop_turn_on(
+    pub(super) fn airdrop_turn_on(
         &mut self,
         side: usize,
         folder: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.menu.providers.airdrop.ask_on(folder);
-        let claim = self.menu.providers.airdrop.claims();
-        self.airdrop_probe(true, claim, window, cx, move |shell, seen, window, cx| {
+        let air = &mut self.menu.providers.airdrop;
+        air.ask_on(folder);
+        if air.on_wait.is_none() {
+            self.airdrop_acts(side, vec![Act::Refresh], window, cx);
+            return;
+        }
+        let claim = air.claims();
+        self.airdrop_probe(claim, window, cx, move |shell, seen, window, cx| {
             // A Receiving choice made while the look ran wins over this On.
             let Some(seen) = seen else {
                 return;
@@ -238,41 +242,64 @@ impl Shell {
         });
     }
 
-    // The plugin switched off while the radio holds Wi-Fi: hand it back at once.
-    pub(crate) fn airdrop_plugin_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let enabled = self.airdrop_enabled();
+    pub(crate) fn airdrop_plugin_changed(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if std::mem::replace(&mut self.settings.plugins.airdrop_enabled, enabled) == enabled {
+            return;
+        }
         if self.omdrop_active() {
-            return self.omdrop_plugin(enabled, window, cx);
+            self.omdrop_plugin(enabled, window, cx);
+            if enabled && self.settings.plugins.shown {
+                self.omdrop_settings_shown(window, cx);
+            }
+            return;
         }
-        if !enabled {
-            let acts = self.menu.providers.airdrop.turn_off();
-            let side = self.focus_side;
-            self.airdrop_acts(side, acts, window, cx);
+        if enabled {
+            if self.settings.plugins.shown {
+                self.airdrop_settings_probe(window, cx);
+            }
+        } else {
+            let air = &mut self.menu.providers.airdrop;
+            let acts = air.turn_off();
+            air.queries.disable();
+            self.airdrop_acts(self.focus_side, acts, window, cx);
         }
+    }
+
+    fn airdrop_settings_probe(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.omdrop_discover_for_settings(window, cx) {
+            return self.omdrop_settings_shown(window, cx);
+        }
+        self.airdrop_page(cx);
+        self.airdrop_status(true, window, cx);
     }
 
     // The Settings page asks doctor when it shows, so its adapter fact is current.
     pub(crate) fn airdrop_settings_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // The page can open before any file menu brought the backend's facts, so it finds owly and omdrop itself.
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let find =
-            |program| flea::ui_logic_send_share::airdrop::find(&path, program).unwrap_or_default();
-        self.airdrop_settings_for((&find("owly"), &find("omdrop")), window, cx);
+        // The page can open before any file menu brought the backend's facts, so it resolves the CLI itself.
+        self.airdrop_settings_probe(window, cx);
     }
 
-    pub(crate) fn airdrop_settings_for(
-        &mut self,
-        tools: (&str, &str),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let side = self.focus_side;
-        let owly = self.airdrop_tools(tools, side, window, cx);
-        self.airdrop_host_lookup(window, cx);
-        if self.omdrop_active() {
-            return self.omdrop_settings_shown(window, cx);
-        }
-        self.menu.providers.airdrop.facts(&owly);
+    pub(super) fn airdrop_refresh_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            let (host, folder) = cx
+                .background_executor()
+                .spawn(async { (host_name(), downloads()) })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                shell.menu.providers.airdrop_host = host;
+                shell.menu.providers.airdrop.downloads = folder;
+                shell.airdrop_page(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn airdrop_update_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.airdrop_look(window, cx, |shell, seen, window, cx| {
             let air = &mut shell.menu.providers.airdrop;
             let mut acts = air.look(seen);
@@ -281,30 +308,44 @@ impl Shell {
             shell.airdrop_acts(side, acts, window, cx);
         });
         self.airdrop_page(cx);
-    }
-
-    // The page's Shown as falls back to this machine's name, read off the window's thread; the page redraws once known.
-    fn airdrop_host_lookup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
-            let host = cx.background_executor().spawn(async { host_name() }).await;
-            let _ = this.update_in(cx, |shell, _, cx| {
-                if shell.menu.providers.airdrop_host != host {
-                    shell.menu.providers.airdrop_host = host;
-                    shell.airdrop_page(cx);
-                }
-            });
-        })
-        .detach();
+        self.airdrop_refresh_host(window, cx);
     }
 
     pub(crate) fn airdrop_page(&mut self, cx: &mut Context<Self>) {
-        let (folder, host) = (self.airdrop_folder(), &self.menu.providers.airdrop_host);
-        let page = match self.omdrop_active() {
-            true => self.menu.providers.omdrop.page(&folder, host),
-            false => self.menu.providers.airdrop.page(&folder, host),
+        let folder = self.airdrop_folder();
+        let host = &self.menu.providers.airdrop_host;
+        let page = if self.omdrop_active() {
+            self.menu.providers.omdrop.page(&folder, host)
+        } else {
+            self.menu.providers.airdrop.page(&folder, host)
         };
         if let Some(view) = &self.settings.plugins.pane {
             view.update(cx, |view, cx| view.set_airdrop(page, cx));
+        }
+    }
+
+    pub(super) fn airdrop_tool(&self) -> (Stack, String) {
+        if self.omdrop_active() {
+            (Stack::Omdrop, self.menu.providers.omdrop.path().to_string())
+        } else {
+            (Stack::Flea, self.menu.providers.airdrop.program.clone())
+        }
+    }
+
+    pub(super) fn airdrop_folder_landed(
+        &mut self,
+        opened_under: &(Stack, String),
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.airdrop_tool() != *opened_under {
+            return;
+        }
+        if self.omdrop_active() {
+            self.omdrop_folder_chosen(path, window, cx);
+        } else {
+            self.airdrop_reconfigure(path, window, cx);
         }
     }
 
@@ -315,8 +356,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let opened_under = self.airdrop_tool();
         let binary = crate::window::startup::binary();
-        let tool = self.airdrop_tool();
         let (title, start) = (
             self.locale.catalog.tr("plugins.airdrop.folder"),
             start.to_string(),
@@ -339,41 +380,11 @@ impl Shell {
                 .await;
             if let Some(path) = chosen {
                 let _ = this.update_in(cx, |shell, window, cx| {
-                    shell.airdrop_folder_landed(&tool, &path, window, cx)
+                    shell.airdrop_folder_landed(&opened_under, &path, window, cx);
                 });
             }
         })
         .detach();
-    }
-
-    // The tool running AirDrop, by stack and path, so another stack or another install of the same one never matches.
-    pub(super) fn airdrop_tool(&self) -> (Stack, String) {
-        let providers = &self.menu.providers;
-        match self.omdrop_active() {
-            true => (Stack::Omdrop, providers.omdrop.path().to_string()),
-            false => (Stack::Owly, providers.airdrop.tool().to_string()),
-        }
-    }
-
-    // A chosen folder goes to the tool that ran AirDrop when the chooser opened, or nowhere if another runs it now.
-    pub(super) fn airdrop_folder_landed(
-        &mut self,
-        tool: &(Stack, String),
-        path: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.airdrop_tool() != *tool {
-            return;
-        }
-        match tool.0 {
-            Stack::Omdrop => self.omdrop_folder_chosen(path, window, cx),
-            Stack::Owly => {
-                if let Some(view) = &self.settings.plugins.pane {
-                    view.update(cx, |view, cx| view.set_airdrop_folder(path, cx));
-                }
-            }
-        }
     }
 }
 

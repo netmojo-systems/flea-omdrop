@@ -53,6 +53,8 @@ pub struct Omdrop {
     confirming: Run,
     // A Receiving choice made while an `on` ran, carried out once its status is known: only Off waits.
     chosen: Option<Run>,
+    // Requested audience while `omdrop on` is in flight, before status confirms it.
+    pending_audience: Option<&'static str>,
     retry: Retry,
     // No status is asked while an `omdrop dir` runs.
     dir: Dir,
@@ -106,6 +108,7 @@ impl Omdrop {
         // Nothing a run of the omdrop just replaced says lands: an on or off finishes by itself, a lookup is stopped.
         self.phase = Phase::Off;
         self.chosen = None;
+        self.pending_audience = None;
         self.next_gen(Proc::Radio);
         self.drop_devices()
     }
@@ -180,15 +183,22 @@ impl Omdrop {
         self.browse(now_ms)
     }
 
-    // Turn On AirDrop, or Receiving set on: `omdrop on` unless the receiver already runs, even with the radio up.
+    // Turn On AirDrop: `omdrop on` using Omdrop's saved visibility unless already receiving.
     pub fn turn_on(&mut self, i18n: &I18n) -> Vec<Act> {
+        self.turn_on_audience(None, i18n)
+    }
+
+    // Receiving set to Everyone or Contacts Only: runs `omdrop on [-e|-c]` when off or switching visibility.
+    pub fn turn_on_audience(&mut self, audience: Option<&'static str>, i18n: &I18n) -> Vec<Act> {
         if self.chosen.take().is_some() {
             self.retry.disarm();
             let mut acts = self.ask_status();
             acts.push(Act::Refresh);
             return acts;
         }
-        if self.busy() || (self.phase == Phase::On && self.status.receiving) {
+        let current = if self.status.contacts { "contacts" } else { "everyone" };
+        let same_audience = audience.is_none_or(|wanted| wanted == current);
+        if self.busy() || (self.phase == Phase::On && self.status.receiving && same_audience) {
             return Vec::new();
         }
         if !self.adapter.ready() {
@@ -199,10 +209,15 @@ impl Omdrop {
         }
         self.forget_status();
         self.phase = Phase::Starting;
+        self.pending_audience = audience;
         self.said.clear();
         let generation = self.next_gen(Proc::Radio);
         vec![
-            Act::Start(Proc::Radio, generation, omdrop::on_argv(&self.path)),
+            Act::Start(
+                Proc::Radio,
+                generation,
+                omdrop::on_audience_argv(&self.path, audience),
+            ),
             Act::Refresh,
         ]
     }
@@ -360,13 +375,22 @@ impl Omdrop {
     // The page shows Omdrop's receiver, audience, name and folder; an on or off not yet confirmed shows as on.
     pub fn page(&self, folder: &str, shown_as: &str) -> Page {
         let own = |mine: &str, flea: &str| if mine.is_empty() { flea } else { mine }.to_string();
+        let audience = if self.busy() {
+            self.pending_audience
+        } else {
+            None
+        }
+        .unwrap_or(if self.status.contacts {
+            "contacts"
+        } else {
+            "everyone"
+        });
         Page {
             receiving: self.chosen.is_none() && (self.busy() || self.status.receiving),
+            audience,
             folder: own(&self.status.dir, folder),
             shown_as: own(&self.status.name, shown_as),
             adapter: self.adapter.clone(),
-            omdrop: true,
-            contacts: self.status.contacts,
         }
     }
 }

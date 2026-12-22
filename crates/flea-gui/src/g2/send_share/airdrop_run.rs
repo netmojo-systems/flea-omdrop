@@ -1,22 +1,20 @@
-//! The window's AirDrop runs as host processes: doctor or status, radio, receiver and browse, and owly's look a second while its radio is up.
-use super::airdrop::{Proc, Radio};
-pub(super) use super::airdrop_pids::Hold;
+//! The window's AirDrop CLI runs as host processes: doctor, radio, receiver and browse, and the look a second while the radio is up.
+use super::airdrop::Proc;
+use super::airdrop_pids::Hold;
+#[cfg(test)]
 use super::airdrop_pids::Pids;
 use super::airdrop_shared::Seen;
-use super::join::{now_ms, Senders};
+use super::join::now_ms;
 use crate::state::Shell;
-use flea::bytename::{args, text_name};
-use flea::ui_logic_send_share::airdrop_ask;
-use flea::ui_logic_send_share::omdrop::Stack;
+use flea::ui_logic_send_share::{airdrop as cli, airdrop_ask, omdrop::Stack};
 use gpui::{Context, Window};
-use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 // How often a window looks at the machine's radio while it is up.
 const WATCH: Duration = Duration::from_secs(1);
 
-// Where acts came from: the side that asked, and the stack whose state their runs answer, whichever runs AirDrop by then.
+// Where acts came from: the side that asked, and the stack whose state their runs answer.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Origin {
     pub(super) side: usize,
@@ -25,21 +23,30 @@ pub(super) struct Origin {
 
 impl Origin {
     pub(super) fn omdrop(side: usize) -> Self {
-        Origin {
+        Self {
             side,
             stack: Stack::Omdrop,
         }
     }
 }
 
-impl Senders {
-    // Each stack numbers its runs itself, so each holds them in its own slots.
-    pub(super) fn pids(&mut self, stack: Stack) -> &mut Pids {
-        match stack {
-            Stack::Owly => &mut self.airdrop_pids,
-            Stack::Omdrop => &mut self.omdrop_pids,
-        }
-    }
+pub(super) fn capture(argv: &[String]) -> std::io::Result<(i32, String)> {
+    let mut child = Command::new(flea::bytename::text_name(&argv[0]))
+        .args(flea::bytename::args(&argv[1..]))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut answer = String::new();
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("AirDrop stdout was closed"))?;
+    cli::lines(stdout, cli::EVENT_LIMIT, |line| {
+        answer.clear();
+        answer.push_str(line);
+    });
+    Ok((child.wait()?.code().unwrap_or(-1), answer))
 }
 
 impl Shell {
@@ -53,35 +60,26 @@ impl Shell {
     ) {
         let program = argv[0].clone();
         cx.spawn_in(window, async move |this, cx| {
-            let output = cx
+            let (code, stdout) = cx
                 .background_executor()
-                .spawn(async move {
-                    Command::new(text_name(&argv[0]))
-                        .args(args(&argv[1..]))
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::null())
-                        .output()
-                })
-                .await;
-            let (code, stdout) = match &output {
-                Ok(out) => (
-                    out.status.code().unwrap_or(-1),
-                    String::from_utf8_lossy(&out.stdout).into_owned(),
-                ),
-                Err(error) => {
-                    eprintln!("flea: AirDrop could not run {program} doctor: {error}");
+                .spawn(async move { capture(&argv) })
+                .await
+                .unwrap_or_else(|error| {
+                    eprintln!("flea: AirDrop could not run {program}: {error}");
                     (-1, String::new())
-                }
-            };
+                });
             let _ = this.update_in(cx, |shell, window, cx| {
-                let providers = &mut shell.menu.providers;
                 let acts = match from.stack {
-                    Stack::Omdrop => {
-                        (providers.omdrop).status_done(generation, code, &stdout, now_ms())
-                    }
-                    Stack::Owly => {
-                        (providers.airdrop).doctor_done(generation, code, &stdout, now_ms())
-                    }
+                    Stack::Flea => shell
+                        .menu
+                        .providers
+                        .airdrop
+                        .doctor_done(generation, code, &stdout, now_ms()),
+                    Stack::Omdrop => shell
+                        .menu
+                        .providers
+                        .omdrop
+                        .status_done(generation, code, &stdout, now_ms()),
                 };
                 shell.stack_acts(from, acts, window, cx);
             });
@@ -89,7 +87,7 @@ impl Shell {
         .detach();
     }
 
-    // A long run: the radio speaks on stderr, a browse on stdout, the receiver's prompts are answered from a notification.
+    // Radio, browse and receive stream events off the window thread.
     pub(super) fn airdrop_start(
         &mut self,
         from: Origin,
@@ -99,98 +97,67 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Outside tests owly's radio runs under its handback, a process of its own that gives Wi-Fi back even after a quit.
-        #[cfg(not(test))]
-        let argv = if from.stack == Stack::Owly && matches!(proc, Proc::Radio) {
-            let body = self.locale.catalog.tr("send.providers.airdrop_wifi_lost");
-            super::airdrop_handback::argv("/proc/self/exe", &body, argv)
-        } else {
-            argv
-        };
-        let mut command = Command::new(text_name(&argv[0]));
+        let omdrop_radio = from.stack == Stack::Omdrop && proc == Proc::Radio;
+        let mut command = Command::new(flea::bytename::text_name(&argv[0]));
         command
-            .args(args(&argv[1..]))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        match proc {
-            // Handback stdout logs Wi-Fi retries after Flea quits, and stderr reports owly's exit before the wrapper ends.
-            Proc::Radio => command.stdout(std::io::stderr()).stderr(Stdio::piped()),
-            Proc::Browse => command.stdout(Stdio::piped()),
-            Proc::Receive => command
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
-        };
-        // Ok carries one line of the run's output and Err its exit code, -1 when it never started or died on a signal.
-        let (lines, heard) = async_channel::unbounded::<Result<String, i32>>();
-        let slots = self.menu.providers.pids(from.stack);
-        let run = Hold::new(slots, from.stack, proc, generation);
-        if let Hold::Claimed(held) = &run
-            && argv.get(1).map(String::as_str) == Some(super::airdrop_handback::FLAG)
-        {
-            super::airdrop_pids::takes_cut(held);
-        }
-        let owned = matches!(run, Hold::Claimed(_));
+            .args(flea::bytename::args(&argv[1..]))
+            .stdin(if from.stack == Stack::Flea && proc == Proc::Receive {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(if omdrop_radio {
+                Stdio::null()
+            } else {
+                Stdio::piped()
+            })
+            .stderr(if omdrop_radio {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            });
+        let (lines, heard) = async_channel::bounded::<Result<String, i32>>(16);
+        let run = Hold::new(self.menu.providers.pids(from.stack), from.stack, proc, generation);
         let catalog = self.locale.catalog.clone();
-        // The spawn and every read and wait run on this thread, never the window's.
         std::thread::spawn(move || {
             let mut child = match command.spawn() {
                 Ok(child) => child,
                 Err(error) => {
-                    // Said like owly's own error line, so a radio or receiver that cannot start names the program and why.
-                    let said = format!("owly: {}: {error}", argv[0]);
-                    eprintln!("flea: AirDrop {said}");
-                    let _ = lines.send_blocking(Ok(said));
+                    let message = if omdrop_radio {
+                        format!("{}: {error}", argv[0])
+                    } else {
+                        let why = flea::json::escape(&format!("{}: {error}", argv[0]));
+                        format!(r#"{{"event":"failed","reason":"{why}"}}"#)
+                    };
+                    let _ = lines.send_blocking(Ok(message));
                     let _ = lines.send_blocking(Err(-1));
                     return;
                 }
             };
             run.started(child.id());
-            let stream: Option<Box<dyn Read + Send>> = match proc {
-                Proc::Radio => child
-                    .stderr
-                    .take()
-                    .map(|s| Box::new(s) as Box<dyn Read + Send>),
-                Proc::Browse => child
-                    .stdout
-                    .take()
-                    .map(|s| Box::new(s) as Box<dyn Read + Send>),
-                Proc::Receive => None,
-            };
-            // The receiver prints each saved file and accepted link on stdout while its stderr carries the asks.
-            let saved = matches!(proc, Proc::Receive)
-                .then(|| child.stdout.take())
-                .flatten()
-                .map(|stdout| {
-                    let lines = lines.clone();
-                    std::thread::spawn(move || {
-                        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                            let _ = lines.send_blocking(Ok(line));
-                        }
-                    })
-                });
-            let asks = matches!(proc, Proc::Receive)
-                .then(|| child.stderr.take().zip(child.stdin.take()))
-                .flatten();
-            if let Some((stderr, stdin)) = asks {
-                airdrop_ask::serve(
-                    stderr,
-                    stdin,
-                    |ask| airdrop_ask::ask(&catalog, ask),
-                    |line| {
-                        let _ = lines.send_blocking(Ok(line));
-                    },
-                );
-            }
-            for line in stream
-                .into_iter()
-                .flat_map(|s| BufReader::new(s).lines().map_while(Result::ok))
-            {
-                let _ = lines.send_blocking(Ok(line));
-            }
-            if let Some(saved) = saved {
-                let _ = saved.join();
+            if omdrop_radio {
+                if let Some(stderr) = child.stderr.take() {
+                    cli::lines(stderr, cli::DIAGNOSTIC_LIMIT, |line| {
+                        let _ = lines.send_blocking(Ok(line.to_string()));
+                    });
+                }
+            } else if let Some(stdout) = child.stdout.take() {
+                if let Some(stdin) = child.stdin.take() {
+                    airdrop_ask::serve(
+                        stdout,
+                        stdin,
+                        |ask| airdrop_ask::ask(&catalog, ask),
+                        |line| {
+                            if cli::event(&line, "progress").is_none() {
+                                let _ = lines.send_blocking(Ok(line));
+                            }
+                        },
+                    );
+                } else {
+                    cli::lines(stdout, cli::EVENT_LIMIT, |line| {
+                        let _ = lines.send_blocking(Ok(line.to_string()));
+                    });
+                }
             }
             let code = child.wait().ok().and_then(|status| status.code());
             run.reaped();
@@ -201,29 +168,36 @@ impl Shell {
                 let done = message.is_err();
                 let _ = this.update_in(cx, |shell, window, cx| {
                     let catalog = shell.locale.catalog.clone();
-                    let (air, om) = (
-                        &mut shell.menu.providers.airdrop,
-                        &mut shell.menu.providers.omdrop,
-                    );
                     let acts = match (&message, from.stack) {
-                        (Ok(line), Stack::Omdrop) => om.line(proc, generation, line),
-                        (Ok(line), Stack::Owly) => {
-                            air.line(proc, generation, line, now_ms(), &catalog)
+                        (Ok(line), Stack::Flea) => {
+                            shell
+                                .menu
+                                .providers
+                                .airdrop
+                                .line(proc, generation, line, now_ms(), &catalog)
+                        }
+                        (Ok(line), Stack::Omdrop) => {
+                            shell.menu.providers.omdrop.line(proc, generation, line)
+                        }
+                        (Err(code), Stack::Flea) => {
+                            let acts = shell
+                                .menu
+                                .providers
+                                .airdrop
+                                .ended(proc, generation, *code, now_ms(), &catalog);
+                            shell.menu.providers.airdrop_pids.ended(proc, generation);
+                            acts
                         }
                         (Err(code), Stack::Omdrop) => {
-                            om.ended(proc, generation, *code, now_ms(), &catalog)
-                        }
-                        (Err(code), Stack::Owly) => {
-                            air.ended(proc, generation, *code, now_ms(), &catalog)
+                            let acts = shell
+                                .menu
+                                .providers
+                                .omdrop
+                                .ended(proc, generation, *code, now_ms(), &catalog);
+                            shell.menu.providers.omdrop_pids.ended(proc, generation);
+                            acts
                         }
                     };
-                    if owned && message.is_err() {
-                        shell
-                            .menu
-                            .providers
-                            .pids(from.stack)
-                            .ended(proc, generation);
-                    }
                     shell.stack_acts(from, acts, window, cx);
                 });
                 if done {
@@ -237,7 +211,6 @@ impl Shell {
     // The machine's radio is read off the window's thread after its earlier asks, and with `claim` a look that finds no radio up takes the machine's lock; None when a Receiving choice came meanwhile.
     pub(super) fn airdrop_probe(
         &mut self,
-        keep: bool,
         claim: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -246,20 +219,15 @@ impl Shell {
         let air = &mut self.menu.providers.airdrop;
         let (done, next) = async_channel::bounded::<()>(1);
         let (probe, asks, before) = (air.shared.probe(), air.asks, air.shared.io.replace(next));
-        let (unwritten, (looked, seen)) =
-            (keep.then(|| air.shared.hold()), async_channel::bounded(1));
+        let (looked, seen) = async_channel::bounded(1);
         // The whole chain runs on the background executor, so a quit that ends the event loop never holds it up.
         cx.background_executor()
             .spawn(async move {
                 if let Some(before) = before {
                     let _ = before.recv().await;
                 }
-                if keep {
-                    probe.keep();
-                }
-                drop(unwritten);
                 let seen = probe.seen();
-                let lock = (claim && seen.radio == Radio::Off)
+                let lock = (claim && !seen.has_owner())
                     .then(|| probe.claim())
                     .flatten();
                 let _ = looked.try_send((seen, lock));
@@ -310,7 +278,6 @@ impl Shell {
     ) {
         self.airdrop_probe(
             false,
-            false,
             window,
             cx,
             move |shell, seen, window, cx| match seen {
@@ -343,22 +310,20 @@ impl Shell {
 
     // While the radio is up, the owner answers another window's Off and a reader follows the owner's radio.
     pub(super) fn airdrop_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.omdrop_active() || !self.menu.providers.airdrop.watch() {
+        if !self.menu.providers.airdrop.watch() {
             return;
         }
         cx.spawn_in(window, async move |this, cx| loop {
             cx.background_executor().timer(WATCH).await;
             let (done, going) = async_channel::bounded(1);
             let asked = this.update_in(cx, |shell, window, cx| {
-                // Omdrop took AirDrop over, and owly's watch ends with it.
-                if shell.omdrop_active() {
-                    let _ = done.try_send(false);
-                    return;
-                }
                 // A Receiving On waiting for the radio to come free has this look take the lock.
                 let air = &shell.menu.providers.airdrop;
                 let claim = air.waits() && air.claims();
-                shell.airdrop_probe(false, claim, window, cx, move |shell, seen, window, cx| {
+                if air.external_receiver() && !air.queries.reading {
+                    shell.airdrop_status(false, window, cx);
+                }
+                shell.airdrop_probe(claim, window, cx, move |shell, seen, window, cx| {
                     // A look a Receiving choice overtook waits for the next second.
                     let Some(seen) = seen else {
                         let _ = done.try_send(true);

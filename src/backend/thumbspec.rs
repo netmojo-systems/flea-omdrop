@@ -1,3 +1,4 @@
+use super::{imgthumb::handoff, thumbs::model};
 use crate::backend::aliases::Aliases;
 use crate::backend::appicon;
 use crate::backend::sandbox::programs;
@@ -148,6 +149,44 @@ impl Thumbnailers {
             .or_else(|| self.raw_route(mime, aliases))
     }
 
+    pub(crate) fn listing_mime<'a>(
+        &self,
+        name: &str,
+        mime: Option<&'a str>,
+        aliases: &Aliases,
+    ) -> Option<&'a str> {
+        if let Some(mime) = mime
+            && handoff::native_priority_format(aliases.canonical(mime)).is_some()
+        {
+            return Some(mime);
+        }
+        if let Some(native) = handoff::native_priority_mime(name) {
+            return Some(native);
+        }
+        if let Some(mime) = mime.filter(|m| self.for_mime(m, aliases).is_some()) {
+            return Some(mime);
+        }
+        if let Some(format) = model::format(name) {
+            return Some(
+                model::provider_mimes(format)
+                    .iter()
+                    .copied()
+                    .find(|m| self.for_mime(m, aliases).is_some())
+                    .unwrap_or(model::MIME),
+            );
+        }
+        let inferred = handoff::fallback_mime(name);
+        if let Some(inferred) = inferred
+            && let Some(installed) = std::iter::once(inferred)
+                .chain(super::imgthumb::routes::fallback_aliases(inferred).iter().copied())
+                .find(|m| self.for_mime(m, aliases).is_some())
+        {
+            return Some(installed);
+        }
+        mime.filter(|m| handoff::fallback_format(aliases.canonical(m)).is_some())
+            .or(inferred)
+    }
+
     // A camera RAW no thumbnailer declares is thumbnailed by the image/jpeg spec on the JPEG it embeds; none when the type is not a RAW, a thumbnailer declares it, or no image/jpeg thumbnailer is installed.
     pub fn raw_route(&self, mime: &str, aliases: &Aliases) -> Option<&Spec> {
         let canonical = aliases.canonical(mime);
@@ -175,7 +214,7 @@ fn fingerprint_of(by_mime: &HashMap<String, Spec>) -> String {
     entries.sort();
     entries.insert(
         0,
-        "embedded-field-codes-v1\nliteral-imagemagick-paths-v1".to_string(),
+        "embedded-field-codes-v1\nliteral-imagemagick-paths-v1\ntier2-native-v1\nnative-dxf-v1".to_string(),
     ); // Retry failures made before literal ImageMagick paths.
     format!(
         "{:016x}",
@@ -313,3 +352,7 @@ mod tests;
 #[cfg(test)]
 #[path = "raw_gap64_tests.rs"]
 mod gap64_tests;
+
+#[cfg(test)]
+#[path = "thumbspec_dxf_tests.rs"]
+mod dxf_tests;

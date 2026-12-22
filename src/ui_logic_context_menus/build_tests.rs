@@ -25,7 +25,7 @@ fn sol_menu_order_inventory_order_and_default_menus() {
         63,
     );
     check("default image menu matches Menus specimen", actions(&file),
-        "open,openWith,run,openAsText,cut,copy,paste,duplicate,rename,compress,convert,flashDrive,addToShelf,taildrop,dropbox,changeIcon,tags,toggleHidden,toggleLangMarks,trash".into());
+        "open,openWith,run,openAsText,cut,copy,paste,duplicate,rename,compress,convert,flashDrive,addToShelf,taildrop,dropbox,tags,toggleHidden,toggleLangMarks,trash".into());
     check(
         "code icons ship enabled with the existing code glyph",
         format!(
@@ -82,7 +82,7 @@ fn sol_menu_order_inventory_order_and_default_menus() {
         p.row_name = "Photos".into()
     }));
     check("folder omits run and open as text; Pane gives a folder no image or archive flag, so no conversion or extraction", actions(&folder),
-        "open,openWith,cut,copy,paste,duplicate,rename,compress,addToShelf,taildrop,dropbox,changeIcon,addFavourite,tags,toggleHidden,toggleLangMarks,trash".into());
+        "open,openWith,cut,copy,paste,duplicate,rename,compress,addToShelf,taildrop,dropbox,addFavourite,tags,toggleHidden,toggleLangMarks,trash".into());
     check("background menu includes real creation actions in order", actions(&listing_entries(&st(|p| p.has_row = false))),
         "newFolder,newFile,paste,selectAll,openTerminal,addFavourite,sort,toggleHidden,toggleLangMarks,settings".into());
     // The HIG file-menu board closes with Move to Trash alone in the destructive group.
@@ -282,7 +282,7 @@ fn trash_and_rail_rows() {
                 .unwrap()
                 .danger
         ),
-        "Empty Trash\u{2026}|true".into(),
+        "Empty Trash|true".into(),
     );
     let glyphs = |rows: &[super::entry::Entry]| {
         rows.iter()
@@ -300,7 +300,7 @@ fn trash_and_rail_rows() {
     check(
         "a mounted saved place opens like every other Flea menu",
         labels(&i18n, &rail_entries(&share)),
-        "Open|Unmount|Rename…|Edit Address\u{2026}|Remove from Network".into(),
+        "Open|Unmount|Rename|Edit Address|Remove from Network".into(),
     );
     check(
         "and its marks are the main menu's own",
@@ -323,7 +323,7 @@ fn trash_and_rail_rows() {
     check(
         "a mounted volume offers Open, Unmount, Eject and Flash image",
         labels(&i18n, &rail_entries(&stick)),
-        "Open|Unmount|Eject|Flash Image…".into(),
+        "Open|Unmount|Eject|Flash Image".into(),
     );
     check(
         "Mount and Unmount share the drive mark",
@@ -347,7 +347,7 @@ fn trash_and_rail_rows() {
     check(
         "an unmounted saved place keeps Rename, Edit address and Remove from Network",
         labels(&i18n, &rail_entries(&saved)),
-        "Rename…|Edit Address\u{2026}|Remove from Network".into(),
+        "Rename|Edit Address|Remove from Network".into(),
     );
     let fav = RailEntry {
         group: "favourite".into(),
@@ -376,7 +376,7 @@ fn trash_and_rail_rows() {
     check(
         "the rail menu signals that Rename takes input",
         label(&i18n, rail_entries(&saved).first()),
-        "Rename…".into(),
+        "Rename".into(),
     );
     let crypt = RailEntry {
         device: "/dev/mapper/luks-1".into(),

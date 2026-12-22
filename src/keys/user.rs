@@ -1,4 +1,4 @@
-//! The user's own key file: chords bound to built-in or plugin action ids, in keys.toml's table shape.
+//! The user's own key file: chords bound to built-in, plugin, or folder actions, in keys.toml's table shape.
 use super::actions::Id;
 use super::{Input, PRESET_KEYS, SHARED_KEYS};
 
@@ -8,6 +8,7 @@ pub const MAX_BYTES: usize = 64 * 1024;
 pub const MAX_BINDINGS: usize = 256;
 /// The action a Remove entry names: with `replaces`, the chord stops running that action; without it, v0.4.3's unknown action.
 pub const NONE: &str = "none";
+const GOTO: &str = "goto";
 // Chords the window reads before the key table, so a binding there could never fire.
 const RESERVED: [(u8, &str); 2] = [(super::CONTROL, "Q"), (super::CONTROL, "P")];
 const MODS: [(&str, u8); 9] = [
@@ -21,7 +22,11 @@ const MODS: [(&str, u8); 9] = [
     ("supershift", super::SUPER | super::SHIFT),
     ("superalt", super::SUPER | super::ALT),
 ];
-const SHARED: [(&str, &str); 5] = [
+const SHARED: [(&str, &str); 9] = [
+    ("alt", "alt"),
+    ("super", "super"),
+    ("supershift", "supershift"),
+    ("superalt", "superalt"),
     ("ctrlshift", "ctrlshift"),
     ("ctrl", "ctrl"),
     ("shift", "shift"),
@@ -37,6 +42,8 @@ pub struct UserBinding {
     pub mask: u8,
     pub key: String,
     pub action: String,
+    /// The configured folder for a goto binding, before home expansion.
+    pub path: Option<String>,
     /// The built-in action this chord is taken from where a preset binds it there; absent in every v0.4.3 file.
     pub replaces: Option<String>,
     /// The 1-based line of the block's header, for messages.
@@ -118,12 +125,22 @@ impl UserBinding {
         if self.mods == "text" {
             mask & !super::SHIFT == 0 && input.text == self.key
         } else {
-            mask == self.mask && input.key.eq_ignore_ascii_case(&self.key)
+            mask == self.mask
+                && super::canonical_punctuation(input.key)
+                    .eq_ignore_ascii_case(super::canonical_punctuation(&self.key))
         }
     }
 
     /// The chord spelled the way keys.toml's `keys` column spells it: ctrl-shift-k, f5, K.
     pub fn keys(&self) -> String {
+        self.chord_label(false)
+    }
+
+    pub fn sheet_keys(&self) -> String {
+        self.chord_label(true)
+    }
+
+    fn chord_label(&self, symbols: bool) -> String {
         if self.mods == "text" {
             return self.key.clone();
         }
@@ -139,10 +156,27 @@ impl UserBinding {
         };
         let key = if self.key.eq_ignore_ascii_case("return") {
             "enter".to_owned()
+        } else if symbols
+            && let Some((symbol, _)) = super::punctuation::punctuation(&self.key)
+        {
+            symbol.into()
         } else {
             self.key.to_ascii_lowercase()
         };
         format!("{prefix}{key}")
+    }
+
+    /// The shortcut sheet's row for this entry: its action, and for a folder jump its folder too, so two jumps stay two rows.
+    pub fn row_id(&self) -> std::borrow::Cow<'_, str> {
+        match &self.path {
+            Some(path) => goto_row(path).into(),
+            None => self.action.as_str().into(),
+        }
+    }
+
+    /// Whether this entry belongs to the sheet row `id`: it is that row's own, or it takes a key from that built-in action.
+    pub fn names(&self, id: &str) -> bool {
+        self.row_id() == id || self.replaces.as_deref() == Some(id)
     }
 
     pub(crate) fn applies(&self, preset: &str) -> bool {
@@ -156,6 +190,16 @@ impl UserBinding {
             [self.mask; 2]
         }
     }
+}
+
+/// A folder jump's row id. No action id holds a space, so it never names another row.
+pub fn goto_row(path: &str) -> String {
+    format!("{GOTO} {path}")
+}
+
+/// The folder a row id from `goto_row` jumps to.
+pub fn goto_path(row: &str) -> Option<&str> {
+    row.strip_prefix(GOTO)?.strip_prefix(' ')
 }
 
 /// `plugin:action`, the leaf form a plugin menu row dispatches, as `flea --action` reads it.
@@ -173,11 +217,13 @@ pub fn builtin(id: &str) -> Option<&'static str> {
 
 /// The label catalog key the key table gives a built-in action.
 pub fn builtin_label(id: &str) -> Option<&'static str> {
-    PRESET_KEYS
-        .iter()
-        .chain(SHARED_KEYS)
-        .find(|row| row.action == id && !row.label_key.is_empty())
-        .map(|row| row.label_key)
+    super::actions::unbound_label(id).or_else(|| {
+        PRESET_KEYS
+            .iter()
+            .chain(SHARED_KEYS)
+            .find(|row| row.action == id && !row.label_key.is_empty())
+            .map(|row| row.label_key)
+    })
 }
 
 impl UserKeys {
@@ -220,3 +266,11 @@ mod replace_tests;
 #[cfg(test)]
 #[path = "user_chord_tests.rs"]
 mod chord_tests;
+
+#[cfg(test)]
+#[path = "user_issue_750_tests.rs"]
+mod issue_750_tests;
+
+#[cfg(test)]
+#[path = "user_repair_tests.rs"]
+mod repair_tests;

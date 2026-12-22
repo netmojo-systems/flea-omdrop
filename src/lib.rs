@@ -1,7 +1,7 @@
 //! Shared, dependency-free protocol primitives for Flea frontends.
 extern crate self as flea;
 
-pub mod airdrop_wifi_io;
+pub mod app_scope;
 pub mod backend_lines;
 pub mod build_info;
 pub mod bytename;
@@ -15,6 +15,7 @@ pub mod custom_icons;
 mod desktop_kde;
 pub mod desktop_palette;
 pub mod desktop_theme;
+pub mod dxf;
 pub mod error;
 pub mod executable_file;
 pub mod favourites;
@@ -23,6 +24,9 @@ pub mod gvfs_paths;
 mod fuzzy_test_scores;
 pub mod heap;
 pub mod i18n;
+#[path = "backend/imagesvg.rs"]
+pub mod imagesvg;
+pub mod inflate;
 pub mod install_paths;
 pub mod ipc;
 pub mod json;

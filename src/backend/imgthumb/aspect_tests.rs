@@ -18,7 +18,7 @@ fn available_jpeg_codecs() -> Vec<(&'static str, JpegCodec)> {
 
 fn decode_jpeg(codec: JpegCodec, bytes: &[u8], size: u32) -> Option<DecodedImage> {
     match codec {
-        JpegCodec::Turbo(lib) => lib.decode(bytes, size),
+        JpegCodec::Turbo(lib) => lib.decode(bytes, size).ok(),
         JpegCodec::Jpeg62(lib) => lib.decode(bytes, size),
     }
 }
@@ -81,6 +81,7 @@ fn jpeg_1000x498_preserves_256x127_and_exif_swapped_127x256() {
         png,
         jpeg: None,
         webp: None,
+        freetype: None,
     };
     let png_thumb = process_bytes(&base_codecs, &png_bytes, 256, ImageFormat::Png).unwrap();
     assert_eq!(png_dims(&png_thumb), (256, 127));
@@ -112,6 +113,7 @@ fn jpeg_1000x498_preserves_256x127_and_exif_swapped_127x256() {
             png,
             jpeg: Some(jpeg),
             webp: None,
+            freetype: None,
         };
         let thumb = process_bytes(&codecs, &jpg_bytes, 256, ImageFormat::Jpeg).unwrap();
         assert_eq!(png_dims(&thumb), (256, 127), "{name} upright dims");
@@ -154,6 +156,7 @@ fn jpeg_1024x509_and_small_no_upscale_preserve_exact_target_dims() {
             png,
             jpeg: Some(jpeg),
             webp: None,
+            freetype: None,
         };
         let dec_edge = decode_jpeg(jpeg, &exact_w_jpg, 256).expect("decode 1024x509");
         assert_eq!((dec_edge.source_width, dec_edge.source_height), (1024, 509));

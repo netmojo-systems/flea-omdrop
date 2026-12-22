@@ -83,7 +83,6 @@ pub struct Shell {
     /// The one wake at local midnight while Highlight today's dates is on.
     pub(crate) midnight: Option<Task<()>>,
     pub(crate) opener: [crate::window::dispatch::opener::Lane; 2],
-    pub(crate) change_icon: Option<gpui::Entity<crate::g2::change_icon::Card>>,
     pub(crate) run_card: Option<crate::window::run_card::Open>,
     pub(crate) open_with: Option<crate::window::open_with::Open>,
     /// Each side's menu id of a flyout application launch whose answer is still out.
@@ -170,7 +169,6 @@ impl Shell {
             deadlines: [None, None],
             midnight: None,
             opener: Default::default(),
-            change_icon: None,
             run_card: None,
             open_with: None,
             open_with_launch: [None; 2],
@@ -313,6 +311,14 @@ impl Shell {
         if self.lifecycle.phase() != Phase::Open {
             return;
         }
+        if self.view != view {
+            self.cancel_pending_input();
+        }
+        if (self.view == View::Dual) != (view == View::Dual)
+            || (self.dual_pending && view != View::Dual)
+        {
+            self.user_keys.goto.cancel();
+        }
         if self.defer_grid_view(view, window) {
             cx.notify();
             return;
@@ -343,7 +349,7 @@ impl Shell {
         } else {
             self.dual_pending = false;
             self.view = view;
-            self.focus_side = 0;
+            self.set_focus_side(0);
             self.keyboard.context = flea::keys::Context::Listing;
             self.focus_rail(false, cx);
             if !self.card_holds_keyboard(cx) {

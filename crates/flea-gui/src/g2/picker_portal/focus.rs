@@ -9,7 +9,7 @@ impl Picker {
             ("picker-rail", &self.rail.focus),
             ("picker-back", &self.chrome.back),
             ("picker-up", &self.chrome.up),
-            ("picker-filter", &self.chrome.filter),
+            ("picker-file-type", &self.chrome.filter),
             ("picker-cancel", &self.chrome.cancel),
             ("picker-answer", &self.chrome.answer),
             ("picker-new-folder", &self.chrome.new_folder),
@@ -36,13 +36,11 @@ impl Picker {
             stops.push(rail.clone());
         }
         stops.push(self.focus.clone());
-        if flea::ui_logic_picker_portal::saving(&self.req) {
-            if self.can_new_folder() {
-                stops.push(self.chrome.new_folder.clone());
-            }
-            if let Some(filename) = &self.browse.filename {
-                stops.push(filename.read(cx).focus.clone());
-            }
+        if self.can_new_folder() {
+            stops.push(self.chrome.new_folder.clone());
+        }
+        if let Some(filename) = &self.browse.filename {
+            stops.push(filename.read(cx).focus.clone());
         }
         if self.filter_enabled() {
             stops.push(self.chrome.filter.clone());
@@ -74,7 +72,8 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.find.owner.typing()
+        if self.search.owner.typing()
+            || self.find.owner.typing()
             || self
                 .browse
                 .filename

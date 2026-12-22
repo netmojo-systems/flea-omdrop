@@ -25,6 +25,8 @@ fn fxuish_def2_settings_sections_keep_the_same_title_origin(cx: &mut TestAppCont
 use gpui::{Focusable, TestAppContext};
 use std::cell::RefCell;
 use std::rc::Rc;
+#[path = "plugin_dropdown_tests.rs"]
+mod plugin_dropdown;
 #[path = "plugin_layout_tests.rs"]
 mod plugin_layout;
 
@@ -48,7 +50,7 @@ fn keystrokes_reach_the_panel_and_requests_reach_the_host(cx: &mut TestAppContex
         .detach();
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("j space");
+    cx.simulate_keystrokes("enter");
     view.update(cx, |view, _| {
         assert_eq!(
             view.panel

@@ -403,6 +403,26 @@ label = "Extend right"
 context = "listing"
 frontend = "gui"
 
+[[preset]]
+name = "all"
+mods = "text"
+key = "~"
+keys = "~"
+action = "goHome"
+label = "Go to Home folder"
+context = "listing"
+frontend = "gui"
+
+[[preset]]
+name = "all"
+mods = "alt"
+key = "Home"
+keys = "alt-home"
+action = "goHome"
+label = "Go to Home folder"
+context = "listing"
+frontend = "gui"
+
 # Bindings on the key code, for the keys that carry no printable character.
 [[code]]
 key = "Down"
@@ -748,14 +768,14 @@ label = "Close in place"
 context = "listing"
 frontend = "gui"
 
-# Ctrl+P prints in every preset, and the menu's Print… hint reads this row; the sheet board draws no print row.
+# Ctrl+P prints in every preset, and the menu's Print hint reads this row; the sheet board draws no print row.
 [[preset]]
 name = "all"
 mods = "ctrl"
 key = "P"
 keys = "ctrl-p"
 action = "print"
-label = "Print…"
+label = "Print"
 context = "listing"
 frontend = "gui"
 sheet = false
@@ -792,7 +812,7 @@ sheet = false
 # narrows or orders what is already listed. Change writes something, or opens the surface that does.
 [sheetgroups]
 move = ["cursorDown", "cursorUp", "cursorFirst", "cursorLast", "pageDown", "pageUp", "open",
-        "parent", "pageForward", "historyBack", "historyForward", "focusNext", "focusPrevious", "focusPreview",
+        "parent", "pageForward", "goHome", "historyBack", "historyForward", "focusNext", "focusPrevious", "focusPreview",
         "tabNew", "openTab", "tabClose", "tabNext", "tabPrevious", "tabMoveLeft", "tabMoveRight", "windowNew", "escape",
         "carry"]
 look = ["viewList", "viewColumns", "viewGrid", "viewDual", "togglePreview", "factsToggle", "loadPreview", "preview", "previewPageForward", "previewPageBack",
@@ -1018,7 +1038,7 @@ text = "Open agent here"
 
 [[native_copy]]
 key = "print"
-text = "Print…"
+text = "Print"
 
 # Native presentation uses the approved action names; legacy generated JavaScript stays frozen.
 [native_labels]
@@ -1032,6 +1052,7 @@ pageUp = "Page up"
 open = "Open"
 parent = "Parent folder"
 pageForward = "Browse in"
+goHome = "Go to Home folder"
 historyBack = "Back"
 historyForward = "Forward"
 focusNext = "Next area"
@@ -1133,6 +1154,7 @@ tags = "Tags"
 toggleSelect = "Select"
 toggleWrap = "Wrap"
 zoomFit = "Zoom fit"
+previewBackground = "Background"
 
 # Consecutive pairs share the focused file identity; trash keeps its separate confirmation policy.
 [[sequence]]
@@ -2630,6 +2652,17 @@ label = "zoomFit"
 frontend = "all"
 context = "preview"
 
+# b cycles the Quick Look picture backdrop.
+[[preset]]
+name = "all"
+mods = "text"
+key = "b"
+keys = "b"
+action = "previewBackground"
+label = "previewBackground"
+frontend = "all"
+context = "preview"
+
 [[preset]]
 name = "all"
 mods = "text"
@@ -2811,7 +2844,7 @@ name = "all"
 mods = "ctrl"
 key = "P"
 action = "print"
-label = "Print…"
+label = "Print"
 context = "listing"
 
 [[tui]]

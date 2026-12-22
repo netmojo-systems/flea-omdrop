@@ -1,7 +1,7 @@
 //! The query's selection, preedit and input-method rectangle share its shaped line.
 use super::*;
 use crate::path::field::Line;
-use crate::strips::query_input::{place, SELECTION};
+use crate::strips::query_input::place;
 use gpui::{ContentMask, ElementInputHandler};
 use std::cell::Cell;
 
@@ -15,7 +15,41 @@ pub struct QueryPaint {
     pub selection: Option<Bounds<Pixels>>,
 }
 
-impl StripElement {
+impl<R: crate::strips::query_input::Route> StripElement<R> {
+    pub(super) fn paint_plate(
+        &self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &App,
+    ) -> crate::controls::Colors {
+        let theme = cx
+            .try_global::<crate::palette::Theme>()
+            .copied()
+            .unwrap_or_default();
+        let Palette {
+            surface,
+            foreground,
+            ..
+        } = self.palette;
+        let colors = if self.picker {
+            crate::controls::Colors::for_picker_search(theme, surface, foreground)
+        } else {
+            crate::controls::Colors::for_theme(theme, surface, foreground)
+        };
+        let active = self.input.as_ref().map_or(self.words.typing, |(input, _)| {
+            input.read(cx).focused(window, cx)
+        });
+        crate::controls::paint_field(bounds, colors, 0., active, false, window);
+        if !self.picker {
+            let rule = Bounds::new(
+                point(bounds.left(), bounds.bottom() - px(HAIRLINE)),
+                size(bounds.size.width, px(HAIRLINE)),
+            );
+            window.paint_quad(fill(rule, foreground.opacity(RULE_OPACITY)));
+        }
+        colors
+    }
+
     pub(super) fn prepaint_query(&self, bounds: Bounds<Pixels>, cx: &App) {
         let Some((input, _)) = &self.input else {
             return;
@@ -83,7 +117,13 @@ impl StripElement {
         Some(Bounds::new(bounds.origin, size(width, bounds.size.height)))
     }
 
-    pub(super) fn paint_query(&self, foreground: Hsla, window: &mut Window, cx: &mut App) -> bool {
+    pub(super) fn paint_query(
+        &self,
+        foreground: Hsla,
+        colors: &crate::controls::Colors,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
         let Some((input, focus)) = &self.input else {
             return false;
         };
@@ -95,29 +135,31 @@ impl StripElement {
         let Some(bounds) = draw.bounds.get() else {
             return false;
         };
-        let palette = self.palette;
         let height = crate::list::Metrics::for_typeface(&state.typeface).header;
         let line = draw.line.borrow();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            if active && let Some(selection) = draw.selection {
-                window.paint_quad(fill(selection, palette.accent.opacity(SELECTION)));
-            }
             if let Some(run) = &line.run {
-                paint_line(
-                    run,
-                    bounds.left() - line.scroll,
-                    bounds.top(),
-                    foreground,
-                    height,
-                    window,
-                );
+                let paint = |ink, window: &mut Window| {
+                    paint_line(
+                        run,
+                        bounds.left() - line.scroll,
+                        bounds.top(),
+                        ink,
+                        height,
+                        window,
+                    );
+                };
+                paint(foreground, window);
+                if active && let Some(selection) = draw.selection {
+                    crate::path::field::paint_selection(selection, colors, window, paint);
+                }
             }
             if active {
                 if let Some(marked) = draw.marked {
                     window.paint_quad(fill(marked, foreground));
                 }
                 if let Some(caret) = draw.caret {
-                    window.paint_quad(fill(caret, palette.accent));
+                    window.paint_quad(fill(caret, colors.focus));
                 }
             }
         });
@@ -128,15 +170,20 @@ impl StripElement {
             crate::strips::query_input::on_press(input.clone(), bounds, window);
             if let Some(session) = session {
                 let adapter = input.read(cx);
-                crate::strips::query_input::menu_press(
-                    adapter.owner.clone(),
-                    adapter.side,
-                    session,
-                    bounds,
-                    window,
-                );
+                R::menu(adapter.owner.clone(), adapter.side, session, bounds, window);
             }
         }
         true
+    }
+}
+
+impl super::Palette {
+    pub fn from_list(list: &crate::list::Palette) -> Self {
+        Self {
+            surface: list.background,
+            foreground: list.foreground,
+            muted: list.muted,
+            accent: list.accent,
+        }
     }
 }

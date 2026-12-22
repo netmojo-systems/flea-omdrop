@@ -73,7 +73,7 @@ impl Shell {
             .drawn(host.pane.scroll_y);
         let (row_height, band) = host.columns_rows();
         let peek_row = host.list.borrow().columns_row();
-        let grey = !rows.focused;
+        let grey = !rows.focused || cx.has_active_drag();
         let mut blocks = Self::contents_element(
             host,
             &self.launch.settings.data,
@@ -116,7 +116,7 @@ impl Shell {
         .into();
         let focus = Rc::new(Focus {
             drop: dropping,
-            cursor: (!host.pane.busy()).then_some(host.pane.cursor),
+            cursor: (!host.pane.busy() || host.pane.swap.holding).then_some(host.pane.cursor),
             selected,
             renaming,
             rename_slot,

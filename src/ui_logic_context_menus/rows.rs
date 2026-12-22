@@ -9,19 +9,29 @@ pub const OPEN_WITH_OTHER: &str = "__another__";
 // The Sort By flyout's forget row; the folder sort's forget branch reads this spelling.
 pub const SORT_DEFAULT: &str = "__default__";
 // The backend's own orders, so the flyout never offers one it would refuse.
-pub const SORT_ORDERS: [(&str, &str); 4] = [
+pub const SORT_ORDERS: [(&str, &str); 5] = [
     ("name", "menu.sort.name"),
     ("size", "menu.sort.size"),
     ("mtime", "menu.sort.modified"),
+    ("btime", "menu.sort.created"),
     ("kind", "menu.sort.kind"),
 ];
+
+pub fn canonical_hidden_id(id: &str) -> &str {
+    match id {
+        "rclone" => "sendRclone",
+        _ => id,
+    }
+}
 
 // Open is never in the stored set, so a hand-edited state file cannot empty a menu.
 pub fn is_hidden(hidden: &[String], action: &str) -> bool {
     if action == "open" {
         return false;
     }
-    hidden.iter().any(|id| id == action)
+    hidden
+        .iter()
+        .any(|id| id != "rclone" && canonical_hidden_id(id) == canonical_hidden_id(action))
 }
 
 // A hidden row leaves, and a separator that lost every row it divided leaves with it; order never changes.
@@ -310,7 +320,7 @@ pub fn code_icons_label(lang_marks: bool) -> &'static str {
 
 // The column header's rows; Name is never offered, a hidden column reads Show and a drawn one Hide.
 pub fn header_entries(hidden_cols: &[String], show_hidden: bool) -> Vec<Entry> {
-    const COLUMNS: [(&str, &str, &str, &str); 4] = [
+    const COLUMNS: [(&str, &str, &str, &str); 5] = [
         (
             "mode",
             "menu.header.show_mode",
@@ -328,6 +338,12 @@ pub fn header_entries(hidden_cols: &[String], show_hidden: bool) -> Vec<Entry> {
             "menu.header.show_date",
             "menu.header.hide_date",
             "download",
+        ),
+        (
+            "created",
+            "menu.header.show_created",
+            "menu.header.hide_created",
+            "clock",
         ),
         (
             "kind",

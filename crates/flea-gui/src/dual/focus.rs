@@ -24,6 +24,13 @@ impl Focus {
 }
 
 impl Shell {
+    pub(crate) fn file_pane_focused(&self, side: usize, window: &Window, cx: &gpui::App) -> bool {
+        window.is_window_active()
+            && side == self.focus_side
+            && self.focus.is_focused(window)
+            && !self.wheel_blocked(cx)
+    }
+
     pub fn focus_view(&self, window: &Window, cx: &gpui::App) -> &'static str {
         if let Some(stop) = self.input.current(window) {
             stop.name
@@ -70,17 +77,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let places = self
-            .launch
-            .settings
-            .data
-            .get("places")
-            .unwrap_or(&flea::jsondoc::Json::Null);
         let shown = [
             true,
             self.panes[1].is_some(),
             self.slots.rail.is_some()
-                && crate::rail::Mode::from_places(places) != crate::rail::Mode::Hidden,
+                && crate::window::startup::Settings::configured_rail(&self.launch.settings.data)
+                    != crate::rail::Mode::Hidden,
             self.slots.chrome.is_some(),
             self.slots.tabs.is_some() && self.geometry(window).tabs.height > 0.,
             self.state_reload_focus(0, cx).is_some(),

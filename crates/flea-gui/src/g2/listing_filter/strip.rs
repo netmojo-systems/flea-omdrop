@@ -76,6 +76,7 @@ pub struct StripState {
     pub typeface: Typeface,
     pub(crate) query: QueryLine,
     pub(crate) input: Option<gpui::Entity<super::input::FilterInput>>,
+    pub(crate) external_query: bool,
     summary: Shaped,
     way_out: Shaped,
     // The summary cut to its room: the full words, room and face it was cut for, the cut words.
@@ -109,6 +110,7 @@ impl StripState {
             typeface,
             query: QueryLine::default(),
             input: None,
+            external_query: false,
             summary: Shaped::default(),
             way_out: Shaped::default(),
             cut_for: None,
@@ -201,6 +203,7 @@ impl Element for StripElement {
             shaped,
             recuts,
             input,
+            ..
         } = &mut *state;
         let before = [&summary.key, &way_out.key, &elided.key].map(Clone::clone);
         let query_before = query.shapings;
@@ -241,7 +244,9 @@ impl Element for StripElement {
             .width();
         let right = left + bounds.size.width - pad;
         let way_box = Bounds::new(point(right - way_w, top), size(way_w, line_height));
-        let summary_box = (!text.summary.is_empty()).then(|| {
+        let x = end + gap;
+        let room = way_box.left() - gap - x;
+        let summary_box = (!text.summary.is_empty() && room > px(0.)).then(|| {
             let full = summary.get(
                 &text.summary,
                 palette.metadata,
@@ -249,8 +254,6 @@ impl Element for StripElement {
                 &font,
                 window,
             );
-            let x = end + gap;
-            let room = (way_box.origin.x - gap - x).max(px(0.));
             let mut width = full.width();
             if width <= room {
                 (*cut, *cut_for) = (None, None);
@@ -335,24 +338,34 @@ impl Element for StripElement {
     ) {
         let state = self.state.borrow();
         let Some(laid) = state.laid else { return };
-        window.paint_quad(fill(bounds, palette.background));
+        crate::controls::paint_field(
+            bounds,
+            palette.controls,
+            0.,
+            state
+                .input
+                .as_ref()
+                .map_or(state.text.caret, |input| input.read(cx).focused(window, cx)),
+            false,
+            window,
+        );
         window.paint_quad(fill(laid.rule, palette.foreground.opacity(RULE_ALPHA)));
         let _ = window.paint_svg(
             laid.mark,
             SharedString::new_static(FUNNEL.0),
             Some(FUNNEL.1),
             TransformationMatrix::unit(),
-            palette.accent,
+            palette.controls.focus,
             cx,
         );
         let line_height = laid.query.size.height;
-        // The query and its caret stay together in a mirrored window; an edited query moves as the line it draws.
-        let query = state.query.unit(laid, state.input.is_some());
-        window.with_unmirrored(query, |window| {
-            state
-                .query
-                .paint(laid, palette, state.input.as_ref(), window, cx);
-        });
+        if !state.external_query {
+            window.with_unmirrored(state.query.unit(laid, state.input.is_some()), |window| {
+                state
+                    .query
+                    .paint(laid, palette, state.input.as_ref(), window, cx);
+            });
+        }
         let summary_line = if state.cut.is_some() {
             &state.elided.line
         } else {

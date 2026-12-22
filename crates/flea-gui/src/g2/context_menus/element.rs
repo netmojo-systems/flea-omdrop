@@ -12,7 +12,7 @@ use gpui::{
 use std::{cell::RefCell, rc::Rc};
 
 // A flyout parent retains a quieter fill while the cursor moves inside its menu.
-const WASH: f32 = 0.08;
+const WASH: f32 = 0.04;
 const RULE: f32 = 0.4;
 const DIM: f32 = 0.55;
 const TAG: f32 = 14.;
@@ -42,7 +42,7 @@ pub struct MenuElement {
     // The compositor's corner radius, which the window module reads from Hyprland.
     radius: Pixels,
     faded: bool,
-    owner: Option<gpui::WeakEntity<crate::state::Shell>>,
+    owner: Option<frames::ClickOwner>,
 }
 
 impl MenuElement {
@@ -126,14 +126,11 @@ fn paint_lead(
         }
         Lead::Check(true) => {
             let (key, data) = glyphs::mark("checkmark");
-            paint_mark(
-                key,
-                data,
-                slot(at, metrics.of(CHECK), metrics.of(CHECK), metrics),
-                mark,
-                window,
-                cx,
-            );
+            let side = metrics.of(CHECK);
+            // Snap the check's slot inset without shifting the shared label column.
+            let mut metrics = metrics;
+            metrics.slot = side + 2. * ((metrics.slot - side) / 2.).round();
+            paint_mark(key, data, slot(at, side, side, metrics), mark, window, cx);
         }
         Lead::Brand(brand) => {
             let (key, data, ratio) = glyphs::brand(*brand);
@@ -209,10 +206,15 @@ fn paint_row(
         return;
     }
     if let Some(wash) = wash {
-        window.paint_quad(fill(
-            Bounds::new(point(left, top), size(width, px(metrics.row as f32))),
-            wash,
-        ));
+        let inset = px(3.).min(width / 2.);
+        let row = Bounds::new(
+            point(left + inset, top),
+            size(width - inset * 2., px(metrics.row as f32)),
+        );
+        window.paint_quad(fill(row, wash));
+        if wash == ink.cursor_wash() {
+            crate::controls::paint_edge(row, ink.accent, window);
+        }
     }
     let dim = if line.disabled { DIM } else { 1. };
     let frame = px(1. - line.frame_inset());
@@ -235,10 +237,7 @@ fn paint_row(
     if line.has_trailing_column() {
         if line.chevron {
             let (key, data) = if window.layout_mirrored() {
-                (
-                    gpui::SharedString::new_static(glyphs::CHEVRON_LEFT.0),
-                    glyphs::CHEVRON_LEFT.1,
-                )
+                crate::glyph_cut::styled(glyphs::CHEVRON_LEFT.0, glyphs::CHEVRON_LEFT.1)
             } else {
                 glyphs::mark("chevron-right")
             };

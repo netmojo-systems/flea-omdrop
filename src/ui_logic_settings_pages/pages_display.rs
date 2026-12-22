@@ -79,6 +79,8 @@ pub fn display_rows(state: &State<'_>) -> Vec<Row> {
         });
     }
     out.extend(animation_rows(state));
+    out.push(Row::check("highlightHover", "settings.row.highlight_hover", "pointer", is_true(state.data, &["highlightHover"])));
+    out.push(Row::check("tabsAsIcons", "settings.row.tabs_as_icons", "app-window", is_true(state.data, &["tabsAsIcons"])));
     out
 }
 
@@ -283,8 +285,12 @@ pub fn user_key_rows(facts: &UserKeyFacts, preset: &str) -> Vec<Row> {
                 .find(|(id, _, _)| *id == binding.action);
             let label = plugin.map_or_else(
                 || {
-                    builtin_label(&binding.action)
-                        .map_or_else(|| Text::data(binding.action.clone()), Text::Key)
+                    if let Some(path) = &binding.path {
+                        Text::args("settings.keys.goto", vec![Text::data(path.clone())])
+                    } else {
+                        builtin_label(&binding.action)
+                            .map_or_else(|| Text::data(binding.action.clone()), Text::Key)
+                    }
                 },
                 |(_, label, _)| Text::data(label.clone()),
             );

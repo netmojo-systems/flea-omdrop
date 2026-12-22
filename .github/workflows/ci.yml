@@ -60,7 +60,7 @@ jobs:
                 packaging=true ;;
             esac
             case "$path" in
-              *.sh|*.desktop|tools/*|ci/*|packaging/*|tests/*|.github/workflows/*)
+              *.sh|*.desktop|tools/*|ci/*|packaging/*|tests/*|.github/workflows/*|.github/arbitre.yaml)
                 scripts=true ;;
             esac
           done <<< "$changed"
@@ -69,7 +69,7 @@ jobs:
   fast:
     name: Fast checks
     needs: [changes]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'instabox-large' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -111,7 +111,7 @@ jobs:
           # Using the file as its own baseline skips cross-revision findings and still rejects duplicate chords within a layer.
           tools/flea-keymap-lint keys.toml --baseline keys.toml
           tools/flea-slop-ratchet
-          python3 -B -m unittest tools/test_determinism_tools.py tests/test_searchbench_parity.py
+          python3 -B -m unittest tools/test_determinism_tools.py tests/test_searchbench_parity.py tests/test_usage_kdl.py
 
       - name: Python syntax checks
         if: needs.changes.outputs.scripts == 'true'
@@ -145,7 +145,7 @@ jobs:
 
       - name: Workflow lint
         if: needs.changes.outputs.scripts == 'true'
-        run: bash ci/check-static.sh actionlint
+        run: bash ci/check-static.sh arbitre
 
       - name: PKGBUILD version parity
         if: needs.changes.outputs.packaging == 'true'
@@ -170,11 +170,11 @@ jobs:
     name: Clippy
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'instabox-large' || 'ubuntu-24.04' }}
     timeout-minutes: 25
     env:
-      CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      FLEA_CARGO: mbx
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,17 +185,14 @@ jobs:
           toolchain: ${{ env.RUST_VERSION }}
           components: clippy
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: jdx/mr-boxington-action@b150db08a5c8bee93ac1dd6a04088a542b425718 # v1.10.1
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: flea-clippy-${{ runner.os }}-${{ env.RUST_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            flea-clippy-${{ runner.os }}-${{ env.RUST_VERSION }}-
+          backend: github
+          version: "2.2.0"
+          cache-generation: clippy-v1
+          cache-key-suffix: clippy
+          raise-dirty-page-limits: "false"
+          save-on-pull-request: "false"
 
       - name: Install native build dependencies
         run: packaging/flea-release-build install-deps
@@ -215,11 +212,11 @@ jobs:
             runner: ubuntu-24.04
           - arch: aarch64
             runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.arch == 'x86_64' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'instabox-large' || matrix.runner }}
     timeout-minutes: 55
     env:
-      CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
+      FLEA_CARGO: mbx
       ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -230,20 +227,30 @@ jobs:
         with:
           toolchain: ${{ env.RUST_VERSION }}
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - uses: jdx/mr-boxington-action@b150db08a5c8bee93ac1dd6a04088a542b425718 # v1.10.1
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: flea-build-${{ matrix.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            flea-build-${{ matrix.arch }}-${{ env.RUST_VERSION }}-
+          backend: github
+          version: "2.2.0"
+          cache-generation: build-v1
+          cache-key-suffix: build-${{ matrix.arch }}
+          raise-dirty-page-limits: "false"
+          save-on-pull-request: "false"
 
       - name: Install native build and test dependencies
         run: packaging/flea-release-build install-deps
+
+      - name: Enable bubblewrap on snapshot-restored VMs
+        if: matrix.arch == 'x86_64'
+        run: |
+          set -euo pipefail
+          # Snapshot-restored VMs (e.g. instabox-large) bind-mount a tmpfs over
+          # /proc/sys/kernel/random/boot_id, which causes Linux fs_fully_visible()
+          # to reject unprivileged bwrap --proc /proc with EPERM. Unmounting it
+          # reveals the kernel's own boot_id and restores full bwrap support.
+          if grep -q ' /proc/sys/kernel/random/boot_id ' /proc/self/mountinfo; then
+            sudo -n umount /proc/sys/kernel/random/boot_id
+            bwrap --unshare-all --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --ro-bind-try /lib64 /lib64 --proc /proc --dev /dev -- true
+          fi
 
       - name: Workspace tests
         run: |
@@ -306,7 +313,7 @@ jobs:
     name: Distro smoke (${{ matrix.name }})
     needs: [changes, test, distros-plan]
     if: needs.changes.outputs.rust == 'true' && needs.test.result == 'success'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'instabox-large' || 'ubuntu-24.04' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -354,7 +361,21 @@ jobs:
                   libxcb1 libfontconfig1 libxkbcommon0 libxkbcommon-x11-0 libgdk-pixbuf-2.0-0
                 ;;
               dnf) dnf install -y libxcb fontconfig libxkbcommon libxkbcommon-x11 gdk-pixbuf2 ;;
-              zypper) zypper --non-interactive install libxcb1 libfontconfig1 libxkbcommon0 libxkbcommon-x11-0 libgdk_pixbuf-2_0-0 ;;
+              zypper)
+                ok=0
+                for attempt in 1 2 3; do
+                  if zypper --non-interactive refresh \
+                    && zypper --non-interactive install libxcb1 libfontconfig1 libxkbcommon0 libxkbcommon-x11-0 libgdk_pixbuf-2_0-0; then
+                    ok=1
+                    break
+                  fi
+                  if [ "$attempt" -lt 3 ]; then
+                    echo "zypper attempt $attempt failed, retrying..." >&2
+                    sleep 5
+                  fi
+                done
+                [ "$ok" -eq 1 ]
+                ;;
               *) echo "unknown package manager: $MANAGER" >&2; exit 2 ;;
             esac
             ldd_out=$(ldd "$dir/flea-gui")

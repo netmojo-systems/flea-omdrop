@@ -111,9 +111,9 @@ impl NetworkAdapter<'_> {
             Focus::User => "Username",
             Focus::Password => "Password",
             Focus::Tls => "TLS",
+            Focus::Discover => card.words.discover.as_str(),
             Focus::Cancel => card.words.cancel.as_str(),
             Focus::Connect => Self::action(card),
-            Focus::Dropbox => card.words.install.as_str(),
             Focus::Protocol(_) | Focus::Eye => "",
         }
         .into()

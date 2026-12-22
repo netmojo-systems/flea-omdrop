@@ -20,14 +20,16 @@ pub enum Effect {
     /// The Pinned heading's Pin This Folder: the host pins the focused pane's folder.
     PinFolder,
     /// AirDrop's Receiving: on turns the radio on for ten minutes, receiving into the folder named.
-    AirdropReceiving(bool, String),
+    AirdropReceiving(&'static str, String),
     /// AirDrop's Save received files to: the host opens Flea's folder chooser at the folder named.
     AirdropFolder(String),
+    Flux(flea::ui_logic_plugin_settings::flux::Command),
 }
 
 /// The palette roles the boards name; filled from Omarchy's theme by the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tokens {
+    pub(crate) controls: crate::controls::Colors,
     pub bg: Hsla,
     pub surface: Hsla,
     pub fg: Hsla,
@@ -43,6 +45,7 @@ impl Tokens {
     pub fn interim(palette: &crate::list::Palette) -> Self {
         Self {
             bg: palette.background,
+            controls: palette.controls,
             surface: palette.background,
             fg: palette.foreground,
             muted: palette.muted,
@@ -57,6 +60,7 @@ impl Tokens {
     pub fn on_surface(palette: &crate::list::Palette, theme: crate::palette::Theme) -> Self {
         let frame = |mark| crate::palette::row_control(theme.surface, palette.foreground, mark);
         Self {
+            controls: crate::controls::Colors::for_theme(theme, theme.surface, palette.foreground),
             surface: theme.surface,
             muted_frame: frame(palette.muted_frame),
             accent_frame: frame(palette.accent_frame),
@@ -70,14 +74,14 @@ impl Tokens {
         self.muted_frame
     }
 
-    /// Muted inks lifted to stay legible on the keyboard cursor's accent wash over the surface.
+    /// Muted inks lifted to stay legible on the keyboard cursor's focus ground over the surface.
     pub fn focused_row(self) -> Self {
         use crate::g2::settings_pages::seams::{FOCUSED_FRAME_CONTRAST, FOCUSED_TEXT_CONTRAST};
-        use crate::palette::{color, on_ground};
-        let wash = self.accent.opacity(crate::list::CURSOR_WASH);
-        let ground = color(wash).over(color(self.surface)).quantized();
+        use crate::palette::on_ground;
+        let ground = self.focus_ground_solid();
         let lift = |ink, floor| on_ground(ink, ground, floor);
         Self {
+            fg: self.controls.bright,
             muted_frame: lift(self.muted_frame, FOCUSED_FRAME_CONTRAST),
             muted: lift(self.muted, FOCUSED_TEXT_CONTRAST),
             ..self
@@ -89,9 +93,9 @@ impl Tokens {
         self.muted_frame.opacity(0.4)
     }
 
-    /// The boards' --hover, foreground at 8% for pointer hover.
+    /// The shared 4% neutral pointer wash.
     pub fn hover(&self) -> Hsla {
-        self.fg.opacity(crate::list::HOVER)
+        self.controls.fg.opacity(crate::controls::ROW_HOVER)
     }
 
     /// The boards' --wash14, accent at 14%, behind the default button.

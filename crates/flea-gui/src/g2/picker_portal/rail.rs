@@ -229,6 +229,10 @@ impl Picker {
                 _ => {}
             }
         }
+        // A failed or refused mount has no Opened event to release the chooser.
+        if !source.read(cx).devices.awaiting_mount() {
+            self.rail.awaiting.clear();
+        }
         self.rebuild_rail(cx);
     }
 
@@ -302,9 +306,6 @@ impl Picker {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.network_key(event, cx) {
-            return true;
-        }
         if !self.rail.focus.is_focused(window) {
             return false;
         }

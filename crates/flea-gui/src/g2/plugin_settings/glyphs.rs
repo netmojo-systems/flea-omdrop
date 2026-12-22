@@ -23,6 +23,12 @@ pub const TICK: (&str, &[u8]) = (
     .as_bytes(),
 );
 
+pub(crate) const FLUX: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">"#,
+    r#"<path fill="currentColor" fill-rule="evenodd" d="M3 3h10v10H3z M5 5v6h6V5z"/>"#,
+    r#"<rect x="7" y="1" width="2" height="14" fill="currentColor"/></svg>"#
+);
+
 const LOCALSEND: &[u8] = concat!(
     r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">"#,
     r#"<g fill="currentColor"><circle cx="12" cy="12" r="6.62"/></g><path d="M 22.97 9.82 A 11.18 11.18 0 0 1 22.97 14.18 M 21.30 18.21 A 11.18 11.18 0 0 1 18.21 21.30 "#,
@@ -71,6 +77,7 @@ pub fn glyph(name: &str) -> Option<(SharedString, &'static [u8])> {
         "localsend" => ("flea-st2:localsend", LOCALSEND),
         "tailscale" => ("flea-st2:tailscale", TAILSCALE),
         "dropbox" => ("flea-st2:dropbox", DROPBOX),
+        "flux" => ("flea-st2:flux", FLUX.as_bytes()),
         "airdrop" => ("flea-st2:airdrop", AIRDROP),
         "maximize" => (
             "flea-st2:maximize",
@@ -102,11 +109,13 @@ pub fn glyph(name: &str) -> Option<(SharedString, &'static [u8])> {
         "chevron-right" => ("flea-st2:chevron-right", cut!("M9 18l6-6-6-6")),
         "folder" => ("flea-st2:folder", cut!("M2 20V3h6l2 3h12v14H2z")),
         "file" => ("flea-st2:file", cut!("M4 22V2h10l6 6v14H4z M14 2v6h6")),
+        // A menu choice's chevron and the swatch strip's Default mark are the Settings boards' own cuts.
+        "chevron-down" | "contrast" => return crate::g2::settings_pages::glyphs::svg(name),
         // A menu action's mark (Checksums' hash) names the plugin's row with the menu's own cut.
         menu if crate::g2::context_menus::glyphs::known(menu) => {
             return Some(crate::g2::context_menus::glyphs::mark(menu))
         }
         _ => return None,
     };
-    Some((SharedString::new_static(key), data))
+    Some(crate::glyph_cut::styled(key, data))
 }

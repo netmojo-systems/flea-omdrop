@@ -48,17 +48,6 @@ pub struct Palette {
     pub accent: Hsla,
 }
 
-impl Palette {
-    pub fn from_list(list: &crate::list::Palette) -> Self {
-        Self {
-            surface: list.background,
-            foreground: list.foreground,
-            muted: list.muted,
-            accent: list.accent,
-        }
-    }
-}
-
 /// Where each part starts, left to right, with the scope's room after the count and the way out are placed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Boxes {
@@ -124,21 +113,30 @@ impl StripState {
     }
 }
 
-pub struct StripElement {
-    input: Option<(gpui::Entity<super::input::QueryInput>, gpui::FocusHandle)>,
+pub struct StripElement<R: crate::strips::query_input::Route = super::input::FindRoute> {
+    input: Option<(
+        gpui::Entity<crate::strips::query_input::QueryInput<R>>,
+        gpui::FocusHandle,
+    )>,
     words: Rc<Words>,
     palette: Palette,
     state: Rc<RefCell<StripState>>,
+    picker: bool,
 }
 
 impl StripElement {
-    pub fn with_input(
-        mut self,
-        input: gpui::Entity<super::input::QueryInput>,
+    pub fn with_input<R: crate::strips::query_input::Route>(
+        self,
+        input: gpui::Entity<crate::strips::query_input::QueryInput<R>>,
         focus: gpui::FocusHandle,
-    ) -> Self {
-        self.input = Some((input, focus));
-        self
+    ) -> StripElement<R> {
+        StripElement {
+            input: Some((input, focus)),
+            words: self.words,
+            palette: self.palette,
+            state: self.state,
+            picker: self.picker,
+        }
     }
 
     pub fn new(words: Rc<Words>, palette: Palette, state: Rc<RefCell<StripState>>) -> Self {
@@ -147,7 +145,13 @@ impl StripElement {
             words,
             palette,
             state,
+            picker: false,
         }
+    }
+
+    pub(crate) fn in_picker(mut self) -> Self {
+        self.picker = true;
+        self
     }
 }
 
@@ -239,7 +243,7 @@ fn paint_line(
     }
 }
 
-impl Element for StripElement {
+impl<R: crate::strips::query_input::Route> Element for StripElement<R> {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
@@ -316,11 +320,7 @@ impl Element for StripElement {
         if producers::requested(window, cx) >= 1. {
             producers::paint(Producer::Listing, bounds, palette.surface, window, cx);
         }
-        let rule = Bounds::new(
-            point(left, top + px(height - HAIRLINE)),
-            size(bounds.size.width, px(HAIRLINE)),
-        );
-        window.paint_quad(fill(rule, palette.foreground.opacity(RULE_OPACITY)));
+        let colors = self.paint_plate(bounds, window, cx);
         let foreground = producers::text_ink(palette.foreground, window, cx);
         let muted = producers::text_ink(palette.muted, window, cx);
         let mark = Bounds::new(
@@ -335,7 +335,7 @@ impl Element for StripElement {
             SharedString::new_static("flea-mark:search"),
             Some(SEARCH_MARK),
             TransformationMatrix::unit(),
-            palette.accent,
+            colors.focus,
             cx,
         );
         // The query and its caret stay together in a mirrored window; an edited query moves as the line it draws.
@@ -347,7 +347,7 @@ impl Element for StripElement {
             ),
         ));
         window.with_unmirrored(query, |window| {
-            if self.paint_query(foreground, window, cx) {
+            if self.paint_query(foreground, &colors, window, cx) {
                 return;
             }
             paint_line(
@@ -366,7 +366,7 @@ impl Element for StripElement {
                     ),
                     size(px(CARET_W * scale), px(CARET_H * scale)),
                 );
-                window.paint_quad(fill(caret, palette.accent));
+                window.paint_quad(fill(caret, colors.focus));
             }
         });
         if boxes.scope_w > 0. {

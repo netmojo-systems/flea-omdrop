@@ -7,10 +7,11 @@ use super::{
 use crate::jsondoc::Json;
 
 pub const SHELF: &str = "flea.shelf";
+pub const FLUX: &str = "flea.flux";
 pub const AIRDROP: &str = "flea.airdrop";
 
-// The Shelf and AirDrop ship off; the other three ship on and still show their rows only where their app is.
-pub const BUILTINS: [(&str, bool); 5] = [
+// The Shelf and AirDrop ship off; the other built-ins ship on and still show their rows only where their app is.
+pub const BUILTINS: [(&str, bool); 6] = [
     (
         r#"{"schemaVersion":1,"id":"flea.shelf","name":"Shelf","version":"0.4.0","author":"Flea","license":"MIT",
 "description":"Collect files from anywhere into one pile on the bar.","kinds":["shelf"],
@@ -37,13 +38,19 @@ pub const BUILTINS: [(&str, bool); 5] = [
 "access":["write:selection","folder"]}"#,
         true,
     ),
-    // AirDrop runs the owly the user installed (https://github.com/t4t5/owly, MIT, by Tristan, @t4t5).
+    // AirDrop runs the bundled CLI.
     (
         r#"{"schemaVersion":1,"id":"flea.airdrop","name":"AirDrop","version":"0.4.0","author":"Flea","license":"MIT",
 "description":"Share files with iPhones, iPads and Macs nearby.","kinds":["send-target"],
 "sendTargets":{"label":"AirDrop","glyph":"airdrop"},"access":["airdrop:send","airdrop:wifi","airdrop:receive"],
 "schema":[{"key":"folder","type":"string","label":"Save received files to","defaultValue":""}]}"#,
         false,
+    ),
+    (
+        r#"{"schemaVersion":1,"id":"flea.flux","name":"Flux","version":"0.4.0","author":"Flea","license":"MIT",
+"description":"Send and receive files with your paired devices via Flux.","kinds":["send-target"],
+"sendTargets":{"label":"Flux","glyph":"flux"},"access":["selection","network","exec:flux-cli"]}"#,
+        true,
     ),
 ];
 
@@ -66,6 +73,7 @@ pub fn plugins(state: &Json) -> impl Iterator<Item = Plugin> + '_ {
             enabled: store::enabled(state, &manifest.id, shipped_on),
             manifest,
             source: Source::Builtin,
+            identity: "builtin".into(),
             failure: None,
             mark_path: String::new(),
             settings: Vec::new(),
