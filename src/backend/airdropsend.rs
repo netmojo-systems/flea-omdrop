@@ -129,43 +129,23 @@ pub(crate) fn run_tool(
         .unwrap_or_default();
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let total = send.paths.len();
-    let progress = tx.clone();
-    let events = std::thread::spawn(move || {
-        stdout.and_then(|stdout| read_events(stdout, id, total, file, progress))
+    let events = stdout.map(|stdout| {
+        let file = file.clone();
+        let progress = tx.clone();
+        std::thread::spawn(move || read_events(stdout, id, total, file, progress))
     });
-    let diagnostics = std::thread::spawn(move || {
-        let mut kept = String::new();
-        if let Some(stderr) = stderr {
-            airdrop::lines(stderr, airdrop::DIAGNOSTIC_LIMIT, |line| match stack {
-                Stack::Flea => {
-                    let why = airdrop::reason(line);
-                    if !why.is_empty() {
-                        kept = why;
-                    }
-                }
-                Stack::Omdrop => {
-                    if !line.trim().is_empty() {
-                        kept.push_str(line);
-                        kept.push('\n');
-                        if let Some(over) = kept.len().checked_sub(KEPT_MAX) {
-                            let cut = kept.as_bytes()[over..]
-                                .iter()
-                                .position(|&b| b == b'\n')
-                                .map_or(kept.len(), |at| over + at + 1);
-                            kept.drain(..cut);
-                        }
-                    }
-                }
-            });
-        }
-        kept
+    let progress = tx.clone();
+    let diagnostics = std::thread::spawn(move || match (stack, stderr) {
+        (Stack::Flea, Some(stderr)) => read_flea_stderr(stderr),
+        (Stack::Omdrop, Some(stderr)) => read_omdrop_stderr(stderr, id, total, &file, &progress),
+        (_, None) => String::new(),
     });
     let grace = match stack {
         Stack::Flea => session::CANCEL_GRACE,
         Stack::Omdrop => OMDROP_CANCEL_GRACE,
     };
     let status = session::wait(child, cancel, grace);
-    let result = events.join().ok().flatten();
+    let result = events.and_then(|handle| handle.join().ok().flatten());
     let diagnostics = diagnostics.join().unwrap_or_default();
     match stack {
         Stack::Flea => match (status, result) {
@@ -197,6 +177,83 @@ pub(crate) fn run_tool(
             }
             Err(error) => ("failed".into(), crate::error::io_message(&error)),
         },
+    }
+}
+
+fn read_flea_stderr(stderr: impl std::io::Read) -> String {
+    let mut kept = String::new();
+    airdrop::lines(stderr, airdrop::DIAGNOSTIC_LIMIT, |line| {
+        let why = airdrop::reason(line);
+        if !why.is_empty() {
+            kept = why;
+        }
+    });
+    kept
+}
+
+// Omdrop writes upload progress as "\r<sent> / <total> bytes" on stderr; split on both \r and \n.
+fn read_omdrop_stderr(
+    mut stderr: impl std::io::Read,
+    id: usize,
+    total: usize,
+    file: &str,
+    tx: &Sender<OpMsg>,
+) -> String {
+    let mut kept = String::new();
+    let mut step = Vec::new();
+    let mut overflow = false;
+    let mut buf = [0u8; 4096];
+    let mut flush = |step: &mut Vec<u8>, overflow: &mut bool| {
+        if !*overflow && !step.is_empty() {
+            let text = String::from_utf8_lossy(step);
+            if let Some((bytes, total_bytes)) = omdrop::progress(&text) {
+                let _ = tx.send(OpMsg::JobEntries {
+                    id,
+                    done: 0,
+                    total,
+                    file: file.to_string(),
+                    bytes,
+                    total_bytes,
+                    item_bytes: bytes,
+                });
+            } else if !text.trim().is_empty() {
+                kept.push_str(&text);
+                kept.push('\n');
+                if let Some(over) = kept.len().checked_sub(KEPT_MAX) {
+                    let cut = kept.as_bytes()[over..]
+                        .iter()
+                        .position(|&b| b == b'\n')
+                        .map_or(kept.len(), |at| over + at + 1);
+                    kept.drain(..cut);
+                }
+            }
+        }
+        step.clear();
+        *overflow = false;
+    };
+    loop {
+        match stderr.read(&mut buf) {
+            Ok(0) => {
+                flush(&mut step, &mut overflow);
+                return kept;
+            }
+            Ok(n) => {
+                for &byte in &buf[..n] {
+                    if byte == b'\r' || byte == b'\n' {
+                        flush(&mut step, &mut overflow);
+                    } else if !overflow && step.len() < airdrop::DIAGNOSTIC_LIMIT {
+                        step.push(byte);
+                    } else {
+                        overflow = true;
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => {
+                flush(&mut step, &mut overflow);
+                return kept;
+            }
+        }
     }
 }
 

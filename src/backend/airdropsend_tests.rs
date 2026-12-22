@@ -375,18 +375,19 @@ fn the_job_card_uses_the_device_name_when_available() {
 }
 
 #[test]
-fn omdrop_send_reports_delivered_declined_and_stderr_reason() {
+fn omdrop_send_reports_progress_delivered_declined_and_stderr_reason() {
     let root = TestDir::new("airdrop-omdrop-send");
-    let (tx, _rx) = mpsc::channel();
+    let (tx, rx) = mpsc::channel();
     let run_om = |name: &str, body: &str| {
         let path = root.script(name, &format!("#!/bin/sh\n{body}\n")).to_string_lossy().into_owned();
         let tool = Some(Tool { stack: Stack::Omdrop, path });
         run_tool(tool, 3, &send(vec!["/x".into()]), &AtomicBool::new(false), &tx)
     };
-    assert_eq!(run_om("om-ok", "echo 'Sent x (1 B)'; exit 0"), ("delivered".into(), String::new()));
+    let ok = r#"printf 'Asking them to accept it...\n\r100 / 400 bytes\r400 / 400 bytes\n' >&2; echo 'Sent x (400 B)'; exit 0"#;
+    assert_eq!(run_om("om-ok", ok), ("delivered".into(), String::new()));
+    assert_eq!(bytes(&rx), [(100, 400), (400, 400)]);
     assert_eq!(run_om("om-no", "echo 'They declined it.' >&2; exit 1"), ("declined".into(), String::new()));
-    assert_eq!(
-        run_om("om-err", "echo 'They never answered: timed out' >&2; exit 1"),
-        ("failed".into(), "They never answered: timed out".into())
-    );
+    let err = r#"printf '\r100 / 400 bytes\rThey never answered: timed out\n' >&2; exit 1"#;
+    assert_eq!(run_om("om-err", err), ("failed".into(), "They never answered: timed out".into()));
+    assert_eq!(bytes(&rx), [(100, 400)]);
 }

@@ -84,6 +84,14 @@ fn a_streamed_peer_is_listed_by_address_once_it_gives_a_name() {
 }
 
 #[test]
+fn progress_reads_omdrops_carriage_return_byte_steps() {
+    assert_eq!(progress("100 / 400 bytes"), Some((100, 400)));
+    assert_eq!(progress("  65536 / 52428800 bytes  "), Some((65536, 52428800)));
+    assert_eq!(progress("Asking them to accept it..."), None);
+    assert_eq!(progress("lots / 400 bytes"), None);
+}
+
+#[test]
 fn a_send_is_delivered_on_success_declined_in_omdrops_words_and_else_failed_with_its_reason() {
     assert_eq!(verdict("", 0), Verdict::Delivered);
     assert_eq!(verdict("They declined it.\n", 1), Verdict::Declined);
