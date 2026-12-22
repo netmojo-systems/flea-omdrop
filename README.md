@@ -14,6 +14,8 @@
 
 > **Fork notice:** This is a fork of [thisisgm/flea](https://github.com/thisisgm/flea) with [native Omdrop AirDrop integration (PR #468)](https://github.com/thisisgm/flea/pull/468) built in for supported Macs running Linux with built-in AWDL and [Omdrop](https://github.com/netmojo-systems/omdrop-plugin). When native Broadcom AWDL hardware is present and `omdrop` is installed, Flea uses the native AWDL firmware for sending files; otherwise it uses the userspace code from Owly's implementation. PC users without native AWDL should use upstream [Flea](https://github.com/thisisgm/flea).
 
+To install the Flea-Omdrop package, run:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/netmojo-systems/flea-omdrop/main/packaging/install.sh | bash
 ```
