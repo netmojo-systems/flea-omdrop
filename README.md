@@ -12,9 +12,13 @@
   <strong>Flea with native Omdrop for Macs running Linux.</strong>
 </p>
 
-> **Fork notice:** This is a fork of [thisisgm/flea](https://github.com/thisisgm/flea) with [native Omdrop AirDrop integration (PR #468)](https://github.com/thisisgm/flea/pull/468) built in for supported Macs running Linux with built-in AWDL and [Omdrop](https://github.com/netmojo-systems/omdrop-plugin). When native Broadcom AWDL hardware is present and `omdrop` is installed, Flea uses Omdrop; otherwise it falls back to upstream Flea's bundled AirDrop. PC users without native AWDL should use upstream [Flea](https://github.com/thisisgm/flea).
+> **Fork notice:** This is a fork of [thisisgm/flea](https://github.com/thisisgm/flea) with [native Omdrop AirDrop integration (PR #468)](https://github.com/thisisgm/flea/pull/468) built in for supported Macs running Linux with built-in AWDL and [Omdrop](https://github.com/netmojo-systems/omdrop-plugin). When native Broadcom AWDL hardware is present and `omdrop` is installed, Flea uses the native AWDL firmware for sending files; otherwise it uses the userspace code from Owly's implementation. PC users without native AWDL should use upstream [Flea](https://github.com/thisisgm/flea).
 >
 > Looking for the standalone plugin for stock Flea? See the [`plugin` branch](https://github.com/netmojo-systems/flea-omdrop/tree/plugin) or [netmojo-systems/flea-omdrop-plugin](https://github.com/netmojo-systems/flea-omdrop-plugin).
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/netmojo-systems/flea-omdrop/main/packaging/install.sh | bash
+```
 
 <p align="center">
   <a href="#install">
@@ -36,10 +40,6 @@
   <a href="docs/README.md">Docs</a> |
   <a href="https://github.com/netmojo-systems/flea-omdrop/releases">Releases</a>
 </p>
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/thisisgm/flea/main/packaging/install.sh | bash
-```
 
 <p align="center">
   <img src="docs/images/release-0.4.0-themes.gif" alt="Flea cycling through dark Omarchy themes at different transparencies, with a photo in the preview column">
@@ -63,9 +63,7 @@ Install and configure [Omdrop](https://github.com/netmojo-systems/omdrop-plugin)
 Install the pre-built `aarch64` binary directly from [Releases](https://github.com/netmojo-systems/flea-omdrop/releases) (installs to `~/.local/bin` and `~/.local/share/flea`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/netmojo-systems/flea-omdrop/main/packaging/install.sh \
-  | FLEA_INSTALL_BASE_URL=https://github.com/netmojo-systems/flea-omdrop/releases \
-    bash -s -- --version 0.5.2
+curl -fsSL https://raw.githubusercontent.com/netmojo-systems/flea-omdrop/main/packaging/install.sh | bash
 ```
 
 Optionally make Flea your default file manager and file chooser:

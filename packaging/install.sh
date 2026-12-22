@@ -124,7 +124,7 @@ if ! $uninstall && ! $dry_run && [[ -f /etc/NIXOS && ${FLEA_INSTALL_ALLOW_NIXOS:
 fi
 
 if ! $uninstall; then
-    base=${FLEA_INSTALL_BASE_URL:-https://github.com/thisisgm/flea/releases}
+    base=${FLEA_INSTALL_BASE_URL:-https://github.com/netmojo-systems/flea-omdrop/releases}
     base=${base%/}
     [[ $base == https://* ]] || fail "FLEA_INSTALL_BASE_URL must start with https://"
     # Sample input: FLEA_INSTALL_TIMEOUT_SEC=002
