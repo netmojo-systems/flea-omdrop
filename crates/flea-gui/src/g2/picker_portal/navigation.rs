@@ -20,11 +20,29 @@ struct Attempt {
     path: String,
     travel: Travel,
     pushed_source: bool,
+    changes_parent: bool,
     // Confirmed folders a run of Back presses popped on its way past, oldest press first.
     passed: Vec<String>,
 }
 
 impl Picker {
+    pub(super) fn destination_pending(&self) -> bool {
+        !self.browse.route.asked.is_empty()
+            || !self.browse.route.leaf.is_empty()
+            || self
+                .chrome
+                .navigation
+                .pending
+                .as_ref()
+                .is_some_and(|attempt| attempt.changes_parent)
+            || !self.rail.awaiting.is_empty()
+            || self
+                .rail
+                .network
+                .as_ref()
+                .is_some_and(|network| network.waiting.is_some())
+    }
+
     pub fn can_go_up(&self) -> bool {
         !self.backend_unavailable()
             && !self.accept_state().submitting()
@@ -40,8 +58,43 @@ impl Picker {
         self.open_folder(&parent, cx);
     }
 
+    pub(super) fn go_home(&mut self, cx: &mut Context<Self>) {
+        if !self.backend_unavailable() && !self.accept_state().submitting() {
+            let home = self.browse.home.clone();
+            self.open_folder(&home, cx);
+        }
+    }
+
+    pub(super) fn highlighted_folder(&self, cx: &gpui::App) -> Option<String> {
+        let view = self.browse.listing.read(cx);
+        let listing = view.listing();
+        let cursor = listing.cursor();
+        if self.backend_unavailable()
+            || self.accept_state().submitting()
+            || self.listing.state != "ready"
+            || (self.search.owner.active() && !self.search.owner.session.live())
+            || !flea::ui_logic_listing_filter::cursor_shown(view.shown(), Some(cursor))
+        {
+            return None;
+        }
+        let held = listing.held();
+        let row = held.row(cursor)?;
+        (self.search.operable(&held, cursor)
+            && flea::ui_logic_picker_portal::directory(row.dir, row.mode, &row.icon))
+        .then(|| listing.row_path(&row.name))
+    }
+
+    pub(super) fn open_highlighted_folder(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.highlighted_folder(cx) {
+            self.open_folder(&path, cx);
+        }
+    }
+
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
         if self.backend_unavailable() || self.accept_state().submitting() {
+            return;
+        }
+        if self.search_exit(cx) {
             return;
         }
         let returning = self
@@ -62,7 +115,8 @@ impl Picker {
     }
 
     pub(super) fn can_go_back(&self) -> bool {
-        !self.chrome.history.is_empty()
+        self.search.owner.active()
+            || !self.chrome.history.is_empty()
             || (!self.chrome.navigation.current.is_empty()
                 && self.listing.location != self.chrome.navigation.current
                 && !self
@@ -140,6 +194,7 @@ impl Picker {
             path: path.to_owned(),
             travel,
             pushed_source,
+            changes_parent: path != self.listing.location,
             passed,
         });
     }

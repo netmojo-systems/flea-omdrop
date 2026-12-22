@@ -80,10 +80,7 @@ pub(super) fn available(e: &mut Entry, spec: &Spec, p: &Context, kind: Kind) -> 
         }
         count_label(e, count, "menu.row.print_many");
     }
-    // These actions edit a single target, so a wider selection hides them.
-    if matches!(action, "duplicate" | "changeIcon") && count != 1
-        || action == "changeIcon" && !p.row_path_is_local
-    {
+    if action == "duplicate" && count != 1 {
         return false;
     }
     if action == "properties" {
@@ -197,6 +194,12 @@ pub(super) fn available(e: &mut Entry, spec: &Spec, p: &Context, kind: Kind) -> 
         for leaf in e.submenu.iter_mut().flatten() {
             leaf.glyph = Some(rows::submenu_glyph(action));
         }
+    }
+    if action == "flux" {
+        if !p.flux_installed {
+            return false;
+        }
+        super::super::flux::assign(e, p);
     }
     if action == "airdrop" {
         if !p.airdrop_installed {

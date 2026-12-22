@@ -32,6 +32,8 @@ pub struct Inputs {
     pub elide_start: bool,
     /// The main window's chrome strip keeps room for the copy mark that follows the path.
     pub copy_mark: bool,
+    /// The hidden sidebar adds a toolbar button, which narrows the toolbar's gaps.
+    pub sidebar_mark: bool,
     /// The focused pane's window size, which the peek behind Tab asks for.
     pub first: usize,
 }
@@ -45,6 +47,7 @@ pub enum Out {
     Send { side: usize, line: String },
     Focus(usize),
     ReadHistory,
+    Editing,
     Closed,
 }
 
@@ -190,6 +193,7 @@ impl PathView {
         if !self.entry.start(&path) {
             return;
         }
+        cx.emit(Out::Editing);
         self.built = true;
         self.scroll = 0.;
         // Losing the keyboard closes the bar, so it never commits against a window that has moved on.

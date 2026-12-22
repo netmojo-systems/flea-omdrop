@@ -30,15 +30,17 @@ pub fn row(row: &Row, available: bool) -> &'static str {
         "rs" => "\u{e68b}",
         "py" | "pyw" => "\u{e606}",
         "md" | "markdown" => "\u{eb1d}",
-        "js" | "mjs" | "jsx" => "\u{e60c}",
-        "ts" | "tsx" => "\u{e628}",
+        "js" | "mjs" => "\u{e60c}",
+        "ts" => "\u{e628}",
+        "jsx" | "tsx" => "\u{e625}",
         "json" => "\u{e60b}",
         "sh" | "bash" | "zsh" | "fish" => "\u{e691}",
         "c" | "h" => "\u{e649}",
         "cpp" | "cc" | "cxx" | "hpp" => "\u{e646}",
         "go" => "\u{e627}",
         "html" | "htm" => "\u{e60e}",
-        "css" | "scss" => "\u{e614}",
+        "css" => "\u{e614}",
+        "scss" => "\u{e603}",
         "lua" => "\u{e620}",
         "toml" => "\u{e615}",
         "yaml" | "yml" => "\u{e6a8}",
@@ -102,6 +104,9 @@ pub(super) fn output(command: &mut Command, cancel: &AtomicBool) -> Option<Strin
     collect_output(command, cancel).ok()
 }
 fn collect_output(command: &mut Command, cancel: &AtomicBool) -> Result<String, Stop> {
+    collect_output_within(command, cancel, PROBE_DEADLINE)
+}
+fn collect_output_within(command: &mut Command, cancel: &AtomicBool, deadline: Duration) -> Result<String, Stop> {
     unsafe extern "C" { fn fcntl(fd: i32, command: i32, ...) -> i32; }
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().map_err(|_| Stop::Failed)?;
     let mut pipe = child.stdout.take().unwrap();
@@ -121,7 +126,7 @@ fn collect_output(command: &mut Command, cancel: &AtomicBool) -> Result<String, 
         }
         if bytes.len() > PROBE_BYTES { break Err(Stop::OutputLimit); }
         if cancel.load(Ordering::Relaxed) { break Err(Stop::Cancelled); }
-        if start.elapsed() >= PROBE_DEADLINE { break Err(Stop::Deadline); }
+        if start.elapsed() >= deadline { break Err(Stop::Deadline); }
         // owner_live peeks with WNOWAIT, so an exited leader stays unreaped and its group id cannot be reused before the signal below.
         if !crate::clip::own::owner_live(child.id()) { break Ok(()); }
         std::thread::sleep(PROBE_POLL);

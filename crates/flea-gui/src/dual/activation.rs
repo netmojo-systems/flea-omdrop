@@ -43,8 +43,9 @@ impl Shell {
             return;
         }
         self.dual_pending = false;
+        self.user_keys.goto.cancel();
         self.view = View::Dual;
-        self.focus_side = self.dual_focus.last_side;
+        self.set_focus_side(self.dual_focus.last_side);
         // A toolbar glyph that switched the view keeps the keys, as List, Columns and Grid do (S9G-2).
         if self.dual_focus.chrome.contains_focused(window, cx) {
             self.remember_dual();

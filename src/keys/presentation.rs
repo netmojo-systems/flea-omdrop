@@ -5,35 +5,6 @@ use super::{
 };
 use crate::i18n::I18n;
 
-/// Use the same dialog cue in menus and the shortcut sheet unless the catalog supplies it.
-pub(crate) fn command_label(catalog: &I18n, key: &str) -> String {
-    punctuate(key, catalog.tr(key))
-}
-
-fn punctuate(key: &str, mut label: String) -> String {
-    if matches!(
-        key,
-        "menu.row.rename"
-            | "network.rename"
-            | "settings.menus.rename"
-            | "keys.action.rename"
-            | "menu.row.unlock"
-            | "device.menu.unlock"
-            | "menu.row.flash_image"
-            | "device.menu.flash_image"
-            | "menu.row.new_file"
-            | "menu.row.flash_drive"
-            | "settings.menus.flash_drive"
-            | "menu.row.properties"
-            | "settings.menus.properties"
-            | "keys.action.properties"
-    ) && !label.ends_with('…')
-    {
-        label.push('…');
-    }
-    label
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SheetRow {
     pub action: &'static str,
@@ -82,16 +53,7 @@ pub fn spelled(keys: &str) -> String {
                 "shift" if index + 1 < parts.len() => "Shift",
                 "alt" if index + 1 < parts.len() => "Alt",
                 "super" if index + 1 < parts.len() => "Super",
-                "plus" => "+",
-                "minus" => "-",
-                "equal" => "=",
-                "underscore" => "_",
-                "greater" => ">",
-                "less" => "<",
-                "slash" => "/",
-                "period" => ".",
-                "comma" => ",",
-                _ => "",
+                key => super::punctuation::punctuation(key).map_or("", |(symbol, _)| symbol),
             };
             if !mapped.is_empty() {
                 mapped.to_owned()
@@ -238,7 +200,7 @@ pub fn sheet(name: &str, frontend: Frontend, catalog: &I18n) -> Vec<SheetRow> {
             .map_or("", |group| group.id);
         result.push(SheetRow {
             action,
-            label: command_label(catalog, label),
+            label: catalog.tr(label),
             keys,
             context: row.context,
             group,

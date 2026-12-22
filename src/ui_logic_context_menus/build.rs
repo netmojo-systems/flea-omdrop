@@ -89,7 +89,6 @@ pub struct Context {
     pub selection_count: usize,
     pub row_mode: u32,
     pub row_is_file: bool,
-    pub row_path_is_local: bool,
     pub row_is_symlink: bool,
     pub row_is_image: bool,
     // A PDF or an office document, which Convert takes alone.
@@ -136,7 +135,11 @@ pub struct Context {
     pub dropbox_refreshing: bool,
     pub dropbox_code: String,
     pub row_in_dropbox: bool,
-    // The AirDrop row: owly there, its plugin on and the Wi-Fi able; on once the radio is up; each device with its phone mark.
+    pub flux_installed: bool,
+    pub flux_refreshing: bool,
+    pub flux_code: String,
+    pub flux_peers: Vec<crate::ui_logic_send_share::flux::Peer>,
+    // The AirDrop row: the bundled CLI present, its plugin on and the Wi-Fi able; on once the radio is up; each device with its phone mark.
     pub airdrop_installed: bool,
     pub airdrop_on: bool,
     pub airdrop_devices: Vec<(Peer, bool)>,
@@ -161,13 +164,18 @@ pub struct Context {
 mod context_default;
 
 pub fn listing_entries(p: &Context) -> Vec<Entry> {
-    build_entries(
+    listing_entries_with_actions(p, None)
+}
+
+pub fn listing_entries_with_actions(p: &Context, actions: Option<Entry>) -> Vec<Entry> {
+    build_entries_with_actions(
         if p.has_row {
             Kind::File
         } else {
             Kind::Background
         },
         p,
+        actions,
     )
 }
 
@@ -201,24 +209,36 @@ pub fn rail_entries(entry: &RailEntry) -> Vec<Entry> {
 }
 
 pub fn build_entries(kind: Kind, p: &Context) -> Vec<Entry> {
+    build_entries_with_actions(kind, p, None)
+}
+
+fn build_entries_with_actions(kind: Kind, p: &Context, mut actions: Option<Entry>) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::new();
     let mut group = "";
     for spec in INVENTORY {
         if !spec.kinds.contains(kind.letter()) {
             continue;
         }
+        // Actions occupies the legacy Run Script slot when discovery found matching actions.
+        let custom = (spec.id == "runScript").then(|| actions.take()).flatten();
+        let id = custom.as_ref().map_or(spec.id, |row| row.id.as_ref());
         // Rail rows are never hideable.
         if kind != Kind::Rail
-            && rows::is_hidden(&p.hidden, spec.id)
-            && !(kind == Kind::Background && BACKGROUND_KEEPS.contains(&spec.id))
+            && rows::is_hidden(&p.hidden, id)
+            && !(kind == Kind::Background && BACKGROUND_KEEPS.contains(&id))
         {
             continue;
         }
-        let mut entry = Entry::row(spec.id, Text::Key(spec.label), spec.glyph);
-        entry.action = Id::Borrowed(spec.action);
-        if !availability::available(&mut entry, spec, p, kind) {
-            continue;
-        }
+        let entry = if let Some(row) = custom {
+            row
+        } else {
+            let mut row = Entry::row(spec.id, Text::Key(spec.label), spec.glyph);
+            row.action = Id::Borrowed(spec.action);
+            if !availability::available(&mut row, spec, p, kind) {
+                continue;
+            }
+            row
+        };
         if !out.is_empty() && group != spec.group {
             out.push(Entry::separator());
         }

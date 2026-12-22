@@ -1,6 +1,6 @@
 //! Draws the Settings card over its ground: the head, the rail with its search field, and the pane's rows or results.
 use super::draw::{Line, Rows};
-use super::geometry::{self as g, Scale, FADE};
+use super::geometry::{self as g, Scale};
 use super::input::{Editor, Host};
 use super::marks;
 use super::panel::{Panel, Press, Side};
@@ -57,7 +57,7 @@ impl SettingsView {
     fn settle_grip(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some((index, from)) = self.panel.grip.take() {
             let travel = f32::from(event.position.y) - from;
-            let rows = (travel / self.panel.scale.of(g::FAVOURITE_H)).round() as isize;
+            let rows = (travel / self.panel.scale.even(g::FAVOURITE_H)).round() as isize;
             self.panel.press(index, Press::Drag(rows));
             self.flush(cx);
         }
@@ -97,13 +97,12 @@ impl SettingsView {
     /// The pane's lines: the section's rows, or while a query stands each result group's heading and hits.
     fn lines(&self) -> Vec<Line<'_>> {
         if !self.panel.searching() {
-            let lifted = |index: usize| index == self.panel.cursor && self.panel.side == Side::Pane;
-            return self
-                .panel
-                .rows
+            let pane_has_keys = self.panel.side == Side::Pane && self.panel.query.is_none();
+            let (cursor, rows) = (self.panel.cursor, &self.panel.rows);
+            return rows
                 .iter()
                 .enumerate()
-                .map(|(index, row)| Line::row(row, index, lifted(index)))
+                .map(|(index, row)| Line::row(row, index, pane_has_keys && index == cursor))
                 .collect();
         }
         let mut out = Vec::new();
@@ -143,6 +142,9 @@ impl SettingsView {
 
     /// The segment rule from the shaped widths: every option beside the label, or the chevron walk.
     pub(super) fn fits(&self, row: &Row, width: f32, window: &Window) -> bool {
+        if !row.values.is_empty() && !row.values.contains(&row.selected) {
+            return false;
+        }
         let catalog = &self.panel.catalog;
         let options: Vec<f32> = row
             .labels
@@ -209,15 +211,7 @@ impl SettingsView {
         {
             return div()
                 .id("settings-pane")
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, _, _, cx| {
-                        if view.panel.query.is_none() {
-                            view.panel.side = Side::Pane;
-                            view.sync_plugin_input(cx);
-                        }
-                    }),
-                )
+                .on_mouse_down(MouseButton::Left, cx.listener(super::plugins::pointer_down))
                 .relative()
                 .flex_1()
                 .h_full()
@@ -236,14 +230,15 @@ impl SettingsView {
                 line.units = self.hint_units(line.row, width, window);
             }
         }
-        let heights = if searching {
-            let rows: Vec<Row> = lines.iter().map(|line| line.row.clone()).collect();
+        let results: Option<Vec<Row>> =
+            searching.then(|| lines.iter().map(|line| line.row.clone()).collect());
+        let heights = if let Some(rows) = &results {
             let measured = self.measure(
                 lines.iter().map(|line| (line.row, line.bold_run())),
                 width,
                 window,
             );
-            g::heights(&rows, &measured, self.panel.scale)
+            g::heights(rows, &measured, self.panel.scale)
         } else {
             self.panel.heights()
         };
@@ -267,7 +262,9 @@ impl SettingsView {
         } else {
             self.panel.scroll
         };
-        let fade = g::fade_shown(&heights, scroll, height);
+        let rows = results.as_deref().unwrap_or(&self.panel.rows);
+        let fade =
+            super::panel::Panel::fade_height(rows, &heights, scroll, height, self.panel.scale);
         self.probe
             .attach(div(), "pane")
             .id("settings-pane")
@@ -294,14 +291,14 @@ impl SettingsView {
                             .flex_col()
                             .children(body),
                     )
-                    .when(fade, |pane| {
+                    .when(fade > 0., |pane| {
                         pane.child(
                             div()
                                 .absolute()
                                 .left_0()
                                 .right_0()
                                 .bottom_0()
-                                .h(px(self.panel.scale.of(FADE)))
+                                .h(px(fade))
                                 .bg(linear_gradient(
                                     180.,
                                     linear_color_stop(ink.surface.opacity(0.), 0.),

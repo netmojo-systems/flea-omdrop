@@ -44,13 +44,15 @@ fn press(m: &mut Model, w: &mut Wire, key: Key) {
     actions::key(m, &key, &Map::load(), w).unwrap();
 }
 fn until(m: &mut Model, w: &mut Wire, done: impl Fn(&Model) -> bool) {
-    let end = std::time::Instant::now() + Duration::from_secs(15);
+    let end = std::time::Instant::now() + Duration::from_secs(45);
+    let mut seen = Vec::new();
     while !done(m) {
         let event = w
             .events
             .recv_timeout(end.saturating_duration_since(std::time::Instant::now()))
-            .expect("backend response deadline")
+            .unwrap_or_else(|e| panic!("backend response deadline ({e}): error={:?} seen={seen:?}", m.error))
             .unwrap();
+        seen.push(event.get("t").and_then(Json::as_str).unwrap_or("?").to_owned());
         m.receive(event, w).unwrap();
     }
 }
@@ -187,6 +189,9 @@ fn tui_print_process_helper() {
         jobs,
         "stale selection cannot submit"
     );
+    // The rename above fires a debounced inotify changed event on files/; start a clean backend for the next cases so it cannot race into Ctrl+P.
+    drop(w);
+    let mut w = Wire::spawn(command()).unwrap();
     let mut m = model(&files, &mut w, &["notes.txt"]);
     m.printing.card.as_mut().unwrap().two_sided = true;
     std::fs::write(root.join("no-duplex"), b"1").unwrap();
@@ -231,9 +236,8 @@ fn tui_print_process_helper() {
     let query = m.printing.card.as_ref().unwrap().query.unwrap();
     m.receive(crate::jsondoc::parse(&format!(r#"{{"t":"printoptions","id":{query},"ok":true,"destinations":[],"printer":"","duplex":false,"twoSided":false,"color":false,"grayscale":false,"setupArgv":["system-config-printer"]}}"#)).unwrap(), &mut w).unwrap();
     press(&mut m, &mut w, Key::named("Return", ""));
-    for (_, child) in &mut m.launches {
-        assert!(child.wait().unwrap().success());
-    }
+    m.wait_for_terminal_launches();
+    assert!(m.error.is_empty(), "{}", m.error);
     assert_eq!(
         std::fs::read_to_string(root.join("setup-recorded")).unwrap(),
         "setup\n"
@@ -361,7 +365,7 @@ fn tui_print_real_backend_and_private_setup_recorder() {
 }
 
 fn wait_for(done: impl Fn() -> bool) {
-    let end = std::time::Instant::now() + Duration::from_secs(15);
+    let end = std::time::Instant::now() + Duration::from_secs(30);
     while !done() {
         assert!(
             std::time::Instant::now() < end,

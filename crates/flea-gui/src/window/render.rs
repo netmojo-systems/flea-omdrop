@@ -59,6 +59,7 @@ impl Render for Shell {
         }
         self.sync_footer_height(window, cx);
         self.sync_tabs(window, cx);
+        self.sync_scroll_keeps_cursor();
         let geometry = self.geometry(window);
         if geometry.list_preview.is_none() {
             self.list_preview_cancel(cx);
@@ -97,7 +98,7 @@ impl Render for Shell {
             };
             let mark = &host.pane.swap.mark;
             mark.rendered();
-            mark.show(drawn, palette.accent);
+            mark.show(drawn, palette.accent_frame);
         }
         let pane_width =
             |side: usize| viewport.map_or(geometry.panes[side].width, |size| f32::from(size.width));
@@ -184,7 +185,8 @@ impl Render for Shell {
                 ));
                 continue;
             }
-            if !host.stopped {
+            host.prune_jump();
+            if !host.stopped && !host.input.has_jump() {
                 let wanted = match host.filter.shown.clone() {
                     Some(shown) => host.pane.wanted_filtered_window(&shown),
                     None => host.pane.wanted_window(),
@@ -362,7 +364,7 @@ impl Render for Shell {
                     labels: &self.labels,
                     typeface: self.active_typeface(),
                     focus: &self.dual_focus,
-                    pane_edge: self.dual_edge(&geometry, palette),
+                    pane_edge: self.dual_edge(&geometry, palette, window, cx),
                     list_preview: self.list_preview_elements(&geometry, palette, cx),
                 },
                 view,

@@ -54,6 +54,7 @@ pub struct PluginsPage {
     pub(super) plugins: Vec<Plugin>,
     pub(super) open: Option<String>,
     pub(super) rows: Vec<Row>,
+    has_marks: bool,
     pub(super) cursor: Option<usize>,
     // The row id the cursor follows across a rebuild.
     pub(super) focus: String,
@@ -64,6 +65,7 @@ pub struct PluginsPage {
     pub(super) pending: HashMap<u64, String>,
     pub(super) updates: HashMap<String, Update>,
     pub(super) card: Card,
+    pub(super) flux: flea::ui_logic_plugin_settings::flux::Page,
     pub(super) airdrop: flea::ui_logic_plugin_settings::airdrop::Page,
     // What a chip pick or a key asked of the host, sent once the pane has the event.
     pub(super) effect: Effect,
@@ -76,6 +78,7 @@ impl PluginsPage {
             plugins: Vec::new(),
             open: None,
             rows: Vec::new(),
+            has_marks: false,
             cursor: None,
             focus: String::new(),
             want: None,
@@ -85,6 +88,7 @@ impl PluginsPage {
             updates: HashMap::new(),
             card: Card::None,
             airdrop: Default::default(),
+            flux: Default::default(),
             effect: Effect::None,
         }
     }
@@ -137,8 +141,17 @@ impl PluginsPage {
         wire: &dyn PluginsWire,
         op: &str,
         plugin: &str,
-        extra: Vec<(&str, Json)>,
+        mut extra: Vec<(&str, Json)>,
     ) -> bool {
+        if matches!(op, "enable" | "disable" | "set" | "remove" | "update") {
+            let Some(displayed) = self.plugins.iter().find(|p| p.manifest.id == plugin) else {
+                return false;
+            };
+            extra.insert(
+                0,
+                ("expectedIdentity", Json::Str(displayed.identity.clone())),
+            );
+        }
         self.next += 1;
         if wire
             .send(wire::request_line(self.next, op, plugin, extra))
@@ -165,6 +178,15 @@ impl PluginsPage {
                     return false;
                 }
                 self.listed = listing.id;
+                if matches!(self.card, Card::Edit { .. } | Card::Remove { .. })
+                    && let Some(open) = self.open_plugin()
+                    && !listing
+                        .plugins
+                        .iter()
+                        .any(|p| p.manifest.id == open.manifest.id && p.identity == open.identity)
+                {
+                    self.card = Card::None;
+                }
                 self.plugins = listing.plugins;
                 if self.open_plugin().is_none() {
                     self.open = None;
@@ -264,10 +286,23 @@ impl PluginsPage {
                     .get(&plugin.manifest.id)
                     .cloned()
                     .unwrap_or_default();
-                pages::page_rows_with(plugin, &update, Some(&self.airdrop_page()), &self.i18n)
+                pages::page_rows_with_facts(
+                    plugin,
+                    &update,
+                    Some(&self.airdrop),
+                    &self.flux,
+                    &self.i18n,
+                )
             }
             None => pages::list_rows(&self.plugins, &self.i18n),
         };
+        self.has_marks = self.rows.iter().any(|row| match row {
+            Row::Plugin { .. } | Row::Favourite { .. } => true,
+            Row::Check { glyph, .. } | Row::Choice { glyph, .. } | Row::Action { glyph, .. } => {
+                !glyph.is_empty()
+            }
+            _ => false,
+        });
         let wanted = self
             .want
             .as_deref()
@@ -277,7 +312,12 @@ impl PluginsPage {
         }
         let found = wanted.or_else(|| {
             (0..self.rows.len()).find(|&i| {
-                self.stops(i) && !self.focus.is_empty() && self.rows[i].id() == self.focus
+                !self.focus.is_empty()
+                    && self.rows[i].id() == self.focus
+                    && (self.stops(i)
+                        || (self.open.as_deref()
+                            == Some(flea::ui_logic_plugin_settings::builtin::FLUX)
+                            && super::flux::keeps_focus(&self.focus)))
             })
         });
         self.cursor = found.or_else(|| self.near(self.cursor.unwrap_or(0)));
@@ -285,6 +325,12 @@ impl PluginsPage {
             .cursor
             .map(|i| self.rows[i].id().to_string())
             .unwrap_or_default();
+    }
+
+    /// True when a row on this page draws a leading mark, so every label keeps the mark column. A page with none
+    /// sets its labels, hints and blocks on the headings' edge, one left rail and one right rail.
+    pub fn gutter(&self) -> bool {
+        self.has_marks
     }
 
     /// A row the cursor stops on: a focusable one, and the Pinned heading's action only while its Shelf is on.

@@ -137,7 +137,7 @@ pub const INVENTORY: &[Spec] = &[
     ),
     spec("compress", "menu.row.compress", "archive", "F", "archive"),
     spec("extract", "menu.row.extract", "archive-out", "F", "archive"),
-    spec("convert", "menu.row.convert", "sliders", "F", "archive"),
+    spec("convert", "menu.row.convert", "file-exchange", "F", "archive"),
     // Combine Images sits under Convert with no key; its card belongs to the convert unit.
     spec(
         "combineImages",
@@ -163,6 +163,7 @@ pub const INVENTORY: &[Spec] = &[
     ),
     spec("taildrop", "menu.row.taildrop", "tailscale", "F", "share"),
     spec("airdrop", "menu.row.airdrop", "airdrop", "F", "share"),
+    spec("flux", "menu.row.flux", "flux", "F", "share"),
     spec("localsend", "menu.row.localsend", "localsend", "F", "share"),
     spec(
         "sendRclone",
@@ -197,7 +198,6 @@ pub const INVENTORY: &[Spec] = &[
         "copyTo",
     ),
     spec("properties", "menu.row.properties", "info", "F", "inspect"),
-    spec("changeIcon", "menu.row.change_icon", "image", "F", "inspect"),
     spec(
         "permissions",
         "menu.row.permissions",
@@ -275,11 +275,10 @@ pub const INVENTORY: &[Spec] = &[
     spec("emptyTrash", "menu.row.empty_trash", "trash", "T", "empty"),
 ];
 
-// The ids Settings > Menus ships switched off, as src/uischema.rs writes; HIG keeps Actions on and Run Script off.
+// The default hidden IDs, also used by src/uischema.rs.
 pub const SHIPPED_HIDDEN: &[&str] = &[
     "delete",
     "openTerminal",
-    "placeMenu",
     "runScript",
     "moveto",
     "copyto",

@@ -64,6 +64,7 @@ pub(super) fn checksums(enabled: bool, failure: Option<Invalid>) -> Plugin {
         source: Source::Git("https://github.com/mtorvik/flea-checksums".into()),
         enabled,
         failure,
+        identity: "checksums-copy".into(),
         mark_path: String::new(),
         settings,
         shelf: None,
@@ -78,6 +79,7 @@ pub(super) fn builtins(state: &str) -> Vec<Plugin> {
             enabled: store::enabled(&state, &m.id, on),
             source: Source::Builtin,
             failure: None,
+            identity: "builtin".into(),
             mark_path: String::new(),
             settings: Vec::new(),
             shelf: (m.id == builtin::SHELF).then(|| shelf::input(&state, Vec::new())),
@@ -163,7 +165,7 @@ fn st2_gui_the_installed_list_is_the_board_and_ships_the_shelf_off() {
     assert!(page.receive(&listing(1, builtins("{}"))));
     assert_eq!(
         labels(&page).join(" "),
-        "#Installed Shelf LocalSend Tailscale Dropbox AirDrop"
+        "#Installed Shelf LocalSend Tailscale Dropbox AirDrop Flux"
     );
     assert_eq!(page.title(), "Plugins");
     let on: Vec<bool> = page
@@ -176,14 +178,14 @@ fn st2_gui_the_installed_list_is_the_board_and_ships_the_shelf_off() {
         .collect();
     assert_eq!(
         on,
-        [false, true, true, true, false],
-        "LocalSend, Tailscale and Dropbox on, the Shelf and AirDrop off"
+        [false, true, true, true, false, true],
+        "LocalSend, Tailscale, Dropbox and Flux on, the Shelf and AirDrop off"
     );
-    assert!(matches!(&page.rows()[0], Row::Group { action: Some(a), .. } if a == "Add Plugin…"));
+    assert!(matches!(&page.rows()[0], Row::Group { action: Some(a), .. } if a == "Add Plugin"));
     assert_eq!(
         cursor_id(&page),
         "plugins.installed",
-        "the heading carrying Add Plugin… is the first stop"
+        "the heading carrying Add Plugin is the first stop"
     );
 }
 
@@ -196,7 +198,7 @@ fn st2_gui_space_switches_a_plugin_and_enter_opens_its_page_and_esc_returns() {
     assert_eq!(page.key(Key::Space, &wire), Effect::None);
     assert_eq!(
         wire.last(),
-        r#"{"c":"plugins","op":"enable","id":2,"plugin":"flea.shelf"}"#
+        r#"{"c":"plugins","op":"enable","id":2,"plugin":"flea.shelf","expectedIdentity":"builtin"}"#
     );
     page.key(Key::Down, &wire);
     page.key(Key::Enter, &wire);
@@ -231,6 +233,7 @@ fn st2_gui_space_switches_a_plugin_and_enter_opens_its_page_and_esc_returns() {
 fn st2_gui_stale_malformed_and_unasked_replies_change_nothing() {
     let wire = Recorder::default();
     let mut page = opened(&wire, builtins("{}"));
+    let count = labels(&page).len();
     page.key(Key::Down, &wire);
     page.key(Key::Space, &wire);
     let switched = wire.last_id();
@@ -256,7 +259,7 @@ fn st2_gui_stale_malformed_and_unasked_replies_change_nothing() {
         !page.receive(&outcome(77, "add", "a.b", None, "")),
         "an outcome nobody asked for is dropped"
     );
-    assert_eq!(labels(&page).len(), 6);
+    assert_eq!(labels(&page).len(), count);
 }
 
 #[test]

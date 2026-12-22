@@ -14,6 +14,7 @@ fn the_defaults_are_the_shipped_shape_key_for_key() {
         [
             "view",
             "pickerView",
+            "pickerModifiedTime",
             "density",
             "columns",
             "columnsLimit",
@@ -42,6 +43,7 @@ fn the_defaults_are_the_shipped_shape_key_for_key() {
             "openMode",
             "clickRename",
             "openFoldersWhileDragging",
+            "scrollKeepsCursor",
             "keyHints",
             "startIn",
             "startFolder",
@@ -70,11 +72,15 @@ fn the_defaults_are_the_shipped_shape_key_for_key() {
     );
     assert_eq!(
         d.get(MENU_VERSION).and_then(Json::as_f64),
-        Some(1.0),
+        Some(2.0),
         "and carries the menu stamp beside it"
     );
     assert_eq!(d.get("view").and_then(Json::as_str), Some("list"));
     assert_eq!(d.get("pickerView").and_then(Json::as_str), Some("list"));
+    assert_eq!(
+        d.get("pickerModifiedTime").and_then(Json::as_bool),
+        Some(false)
+    );
     assert_eq!(d.get("density").and_then(Json::as_str), Some("compact"));
     assert_eq!(
         d.get("addressBar").and_then(Json::as_str),

@@ -18,6 +18,13 @@ impl OwnedInput {
         }
     }
 
+    fn without_text(&self) -> Input<'_> {
+        Input {
+            text: "",
+            ..self.input()
+        }
+    }
+
     fn input(&self) -> Input<'_> {
         Input {
             key: &self.key,
@@ -32,6 +39,9 @@ impl OwnedInput {
 pub struct Sample {
     first: OwnedInput,
     second: Option<OwnedInput>,
+    caps_lock: bool,
+    /// What the key table is asked where the window reads the stroke another way, as a mirrored window reads Left and Right.
+    read: Option<Box<(OwnedInput, Option<OwnedInput>)>>,
 }
 
 impl Sample {
@@ -39,7 +49,58 @@ impl Sample {
         Some(Self {
             first: OwnedInput::new(inputs[0]?),
             second: inputs[1].map(OwnedInput::new),
+            caps_lock: false,
+            read: None,
         })
+    }
+
+    pub fn with_caps_lock(mut self, on: bool) -> Self {
+        self.caps_lock = on;
+        self
+    }
+
+    // A physical ASCII letter can reach another text action only because Caps Lock flipped it.
+    fn competing_caps_action(
+        &self,
+        binding: &UserBinding,
+        preset: &str,
+        action: Match,
+        replaced: Option<&str>,
+    ) -> Option<&'static str> {
+        let Match::Action(id) = action else {
+            return None;
+        };
+        let [letter] = self.first.text.as_bytes() else {
+            return None;
+        };
+        if !self.caps_lock
+            || replaced.is_none_or(|from| from == id)
+            || binding.mods == "text"
+            || !letter.is_ascii_alphabetic()
+            || !self.first.text.eq_ignore_ascii_case(&binding.key)
+            || letter.is_ascii_uppercase() == (binding.mask & crate::keys::SHIFT != 0)
+        {
+            return None;
+        }
+        let (first, second) = self.table_inputs();
+        let without_text = lookup_either(
+            preset,
+            Context::Listing,
+            Frontend::Gui,
+            first.without_text(),
+            second.map(OwnedInput::without_text),
+        );
+        (without_text != action).then_some(id)
+    }
+
+    /// The same stroke as the window reads it. A binding still matches the keys pressed; the table answers for `read`,
+    /// so a verdict names the action dispatch finds.
+    pub fn read_as(mut self, read: [Option<Input<'_>>; 2]) -> Self {
+        let read = read[0].map(|first| (OwnedInput::new(first), read[1].map(OwnedInput::new)));
+        self.read = read
+            .filter(|(first, second)| *first != self.first || *second != self.second)
+            .map(Box::new);
+        self
     }
 
     fn matches(&self, binding: &UserBinding) -> bool {
@@ -50,13 +111,21 @@ impl Sample {
                 .is_some_and(|input| binding.matches(input.input()))
     }
 
+    fn table_inputs(&self) -> (&OwnedInput, Option<&OwnedInput>) {
+        match self.read.as_deref() {
+            Some((first, second)) => (first, second.as_ref()),
+            None => (&self.first, self.second.as_ref()),
+        }
+    }
+
     fn action(&self, preset: &str) -> Match {
+        let (first, second) = self.table_inputs();
         lookup_either(
             preset,
             Context::Listing,
             Frontend::Gui,
-            self.first.input(),
-            self.second.as_ref().map(OwnedInput::input),
+            first.input(),
+            second.map(OwnedInput::input),
         )
     }
 }
@@ -66,6 +135,22 @@ impl Sample {
 pub struct Projection {
     pub modifiers: Vec<u8>,
     pub samples: Vec<Sample>,
+}
+
+impl Projection {
+    /// The recorder uses a text entry when a new physical binding shares its key with another Caps Lock action.
+    pub fn has_caps_conflict(&self, preset: &str, binding: &UserBinding) -> bool {
+        let replaced = binding.replaced();
+        replaced.is_some()
+            && binding.mods != "text"
+            && self.samples.iter().any(|sample| {
+                sample.caps_lock
+                    && sample.matches(binding)
+                    && sample
+                        .competing_caps_action(binding, preset, sample.action(preset), replaced)
+                        .is_some()
+            })
+    }
 }
 
 impl UserKeys {
@@ -90,8 +175,15 @@ impl UserKeys {
                 let (verdict, claims) =
                     verdict(binding, preset, plugin, projection, &actions, &claimed);
                 if claims {
-                    for (sample, claimed) in projection.samples.iter().zip(&mut claimed) {
-                        if sample.matches(binding) {
+                    let replaced = binding.replaced();
+                    for ((sample, action), claimed) in
+                        projection.samples.iter().zip(&actions).zip(&mut claimed)
+                    {
+                        if sample.matches(binding)
+                            && sample
+                                .competing_caps_action(binding, preset, *action, replaced)
+                                .is_none()
+                        {
                             claimed.get_or_insert(&binding.action);
                         }
                     }
@@ -115,7 +207,11 @@ fn verdict(
     if !binding.applies(preset) || binding.is_plugin() && !plugin(&binding.action) {
         return (Verdict::Inactive, false);
     }
-    if !binding.is_plugin() && builtin(&binding.action).is_none() && !binding.removes() {
+    if !binding.is_plugin()
+        && builtin(&binding.action).is_none()
+        && !binding.removes()
+        && binding.path.is_none()
+    {
         return (Verdict::Unknown, false);
     }
     if binding.mods != "text"
@@ -135,6 +231,7 @@ fn verdict(
     let mut reachable = false;
     // The first action other than the replaced one that answers the chord; without `replaces` that is any action.
     let mut taken = None;
+    let mut caps_taken = None;
     let mut hit = false;
     let mut repeated = false;
     for ((sample, action), claimed) in projection.samples.iter().zip(actions).zip(claimed) {
@@ -142,8 +239,13 @@ fn verdict(
             continue;
         }
         reachable = true;
+        if let Some(id) = sample.competing_caps_action(binding, preset, *action, replaced) {
+            caps_taken.get_or_insert(id);
+            continue;
+        }
         // With `replaces`, an earlier holder of the same action is that key in another preset, not a repeat (v0.4.3 otherwise).
-        repeated |= claimed.is_some_and(|by| replaced.is_none() || by != binding.action);
+        repeated |= claimed
+            .is_some_and(|by| replaced.is_none() || binding.path.is_some() || by != binding.action);
         match action {
             Match::Action(action) if Some(*action) == replaced => hit = true,
             Match::Action(action) => {
@@ -155,7 +257,8 @@ fn verdict(
             Match::Unbound => {}
         }
     }
-    match (taken, replaced) {
+    // A replacement that reaches its named action leaves the opposite-case action alone at dispatch.
+    match (if hit { taken } else { taken.or(caps_taken) }, replaced) {
         // An earlier entry gives this chord to another action, so this one is the repeat even where it replaces.
         (_, Some(_)) if repeated => (Verdict::Repeated, false),
         (Some(action), _) => (Verdict::Taken(action), false),
@@ -217,11 +320,11 @@ impl UserKeys {
     }
 }
 
-// A built-in the key table has, or a plugin action an enabled plugin declares.
+// A folder jump, a built-in the key table has, or an action an enabled plugin declares.
 fn runs(binding: &UserBinding, plugin: &dyn Fn(&str) -> bool) -> bool {
     if binding.is_plugin() {
         plugin(&binding.action)
     } else {
-        builtin(&binding.action).is_some()
+        binding.path.is_some() || builtin(&binding.action).is_some()
     }
 }

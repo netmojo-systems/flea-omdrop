@@ -55,6 +55,7 @@ pub struct Listing {
     pub outline_open: std::collections::BTreeSet<String>,
     pub outline_watches: Vec<i32>,
     pub(super) search_reset: Option<super::listwork::folder::Stamp>,
+    pub(super) search_links: bool,
     pub names: String,
     pub spans: Vec<Span>,
     // Empty for readdir listings; the gvfs path fills it, so local rows pay no store.
@@ -62,6 +63,7 @@ pub struct Listing {
     pub gio_targets: Vec<GioTarget>,
     // The directory's device once per listing; every cached row takes this dev.
     pub base_dev: u64,
+    pub base_ino: Option<u64>,
     // The slow-pass answer, read from mountinfo once when a pass first crosses SLOW_PASS_MS.
     thread_hint: OnceLock<bool>,
 }
@@ -77,11 +79,13 @@ impl Listing {
             outline_open: Default::default(),
             outline_watches: Vec::new(),
             search_reset: None,
+            search_links: false,
             names: String::with_capacity(names),
             spans: Vec::with_capacity(rows),
             gio_meta: Vec::new(),
             gio_targets: Vec::new(),
             base_dev: 0,
+            base_ino: None,
             thread_hint: OnceLock::new(),
         }
     }

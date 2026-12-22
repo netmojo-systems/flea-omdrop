@@ -16,14 +16,22 @@ pub enum Row {
     // A plugin in the installed list: its mark, name, enable checkbox and chevron, with a state word in error ink when it failed.
     Plugin { id: String, name: String, glyph: String, mark: String, on: bool, failure: Option<String> },
     Check { id: String, label: String, glyph: String, on: bool, available: bool },
-    Choice { id: String, label: String, glyph: String, values: Vec<String>, labels: Vec<String>, selected: String, available: bool },
+    // swatches is empty, or holds one optional #rrggbb dot per value.
+    Choice { id: String, label: String, glyph: String, values: Vec<String>, labels: Vec<String>, swatches: Vec<Option<u32>>, selected: String, available: bool },
     Number { id: String, label: String, value: i64, min: i64, max: i64, step: i64, unit: String, available: bool },
     Field { id: String, label: String, value: String, placeholder: String, available: bool },
     Hint { text: String },
     // A muted fact, one per ACCESS entry, and the source line with its origin in the value column.
     Fact { text: String, value: String },
     // A pressable row: its value in the value column, a chevron when Enter does something.
-    Action { id: String, label: String, glyph: String, value: String, chevron: bool },
+    Action {
+        id: String,
+        label: String,
+        glyph: String,
+        value: String,
+        chevron: bool,
+        available: bool,
+    },
     // A pinned shelf entry, as the favourites list draws one.
     Favourite { id: String, label: String, path: String, glyph: String, error: String, available: bool },
 }
@@ -42,9 +50,13 @@ impl Row {
         match self {
             Row::Group { switch, action, .. } => switch.is_some() || action.is_some(),
             Row::Rule | Row::Description { .. } | Row::Hint { .. } | Row::Fact { .. } => false,
-            Row::Check { available, .. } | Row::Choice { available, .. } | Row::Number { available, .. }
-            | Row::Field { available, .. } | Row::Favourite { available, .. } => *available,
-            Row::Plugin { .. } | Row::Action { .. } => true,
+            Row::Check { available, .. }
+            | Row::Choice { available, .. }
+            | Row::Number { available, .. }
+            | Row::Field { available, .. }
+            | Row::Favourite { available, .. }
+            | Row::Action { available, .. } => *available,
+            Row::Plugin { .. } => true,
         }
     }
 }
@@ -59,7 +71,7 @@ pub enum Update {
     Failed,
 }
 
-// The INSTALLED heading, whose Add Plugin… opens the Add card.
+// The INSTALLED heading, whose Add Plugin opens the Add card.
 pub const ADD_ID: &str = "plugins.installed";
 pub const BACK_ID: &str = "plugins.back";
 pub const UPDATE_ID: &str = "plugins.update";
@@ -160,9 +172,9 @@ fn schema_rows(plugin: &Plugin) -> Vec<Row> {
             (Kind::Text { placeholder, .. }, Some(Value::Text(value))) => {
                 Row::Field { id, label, value, placeholder: placeholder.clone(), available }
             }
-            (Kind::Choice { options, .. }, Some(Value::Choice(selected))) => Row::Choice {
+            (Kind::Choice { options, swatches, .. }, Some(Value::Choice(selected))) => Row::Choice {
                 id, label, glyph: String::new(), values: options.iter().map(|(v, _)| v.clone()).collect(),
-                labels: options.iter().map(|(_, l)| l.clone()).collect(), selected, available,
+                labels: options.iter().map(|(_, l)| l.clone()).collect(), swatches: swatches.clone(), selected, available,
             },
             // The listing always carries a clamped value of the field's own type, so this arm is a malformed listing.
             _ => continue,
@@ -189,16 +201,42 @@ pub fn page_rows(plugin: &Plugin, update: &Update, i18n: &I18n) -> Vec<Row> {
 }
 
 // The same page with the window's AirDrop facts, which only the AirDrop plugin's page draws.
-pub fn page_rows_with(plugin: &Plugin, update: &Update, airdrop: Option<&super::airdrop::Page>, i18n: &I18n) -> Vec<Row> {
-    let mut rows = vec![Row::Description { text: description(plugin, i18n) }];
+pub fn page_rows_with(
+    plugin: &Plugin,
+    update: &Update,
+    airdrop: Option<&super::airdrop::Page>,
+    i18n: &I18n,
+) -> Vec<Row> {
+    page_rows_with_facts(plugin, update, airdrop, &super::flux::Page::default(), i18n)
+}
+
+pub fn page_rows_with_facts(
+    plugin: &Plugin,
+    update: &Update,
+    airdrop: Option<&super::airdrop::Page>,
+    flux: &super::flux::Page,
+    i18n: &I18n,
+) -> Vec<Row> {
+    let mut rows = vec![Row::Description {
+        text: description(plugin, i18n),
+    }];
     let id = &plugin.manifest.id;
     let airdrop = airdrop.filter(|_| *id == builtin::AIRDROP);
     match (&plugin.shelf, airdrop) {
         (Some(input), _) => rows.extend(super::shelf::rows(input, i18n)),
         (None, Some(page)) => rows.extend(super::airdrop::rows(plugin, page, i18n)),
         _ => {
-            rows.push(Row::Group { id: format!("{id}:enabled"), label: name(plugin, i18n), switch: Some(plugin.enabled), action: None });
-            rows.extend(schema_rows(plugin));
+            rows.push(Row::Group {
+                id: format!("{id}:enabled"),
+                label: name(plugin, i18n),
+                switch: Some(plugin.enabled),
+                action: None,
+            });
+            if *id == builtin::FLUX {
+                rows.extend(super::flux::rows(plugin, flux, i18n));
+            } else {
+                rows.extend(schema_rows(plugin));
+            }
         }
     }
     let access = access_lines(&plugin.manifest.access, i18n);
@@ -206,14 +244,20 @@ pub fn page_rows_with(plugin: &Plugin, update: &Update, airdrop: Option<&super::
         rows.push(Row::Group { id: "plugins.access".into(), label: i18n.tr("plugins.access.heading"), switch: None, action: None });
         rows.extend(access.into_iter().map(|text| Row::Fact { text, value: String::new() }));
     }
-    if let Some(page) = airdrop {
-        rows.extend(super::airdrop::credit_rows(page, i18n));
+    if airdrop.is_some() {
+        rows.extend(super::airdrop::credit_rows(i18n));
     }
     let origin = match &plugin.source {
-        Source::Builtin => None,
+        Source::Builtin | Source::Bundled => None,
         Source::Git(origin) | Source::Folder(origin) => Some(origin.as_str()),
         Source::Unknown => Some(""),
     };
+    if plugin.source == Source::Bundled {
+        rows.push(Row::Fact {
+            text: i18n.tr("plugins.source.heading"),
+            value: i18n.tr("settings.choice.icons_builtin"),
+        });
+    }
     if let Some(origin) = origin {
         rows.push(Row::Group { id: "plugins.source".into(), label: i18n.tr("plugins.source.heading"), switch: None, action: None });
         if !origin.is_empty() {
@@ -221,12 +265,33 @@ pub fn page_rows_with(plugin: &Plugin, update: &Update, airdrop: Option<&super::
         }
         if matches!(plugin.source, Source::Git(_)) {
             let (value, chevron) = update_value(update, i18n);
-            rows.push(Row::Action { id: UPDATE_ID.into(), label: i18n.tr("plugins.update.label"), glyph: "download".into(), value, chevron });
+            rows.push(Row::Action {
+                id: UPDATE_ID.into(),
+                label: i18n.tr("plugins.update.label"),
+                glyph: "download".into(),
+                value,
+                chevron,
+                available: true,
+            });
         }
-        rows.push(Row::Action { id: REMOVE_ID.into(), label: i18n.tr("plugins.remove.label"), glyph: String::new(), value: String::new(), chevron: false });
+        rows.push(Row::Action {
+            id: REMOVE_ID.into(),
+            label: i18n.tr("plugins.remove.label"),
+            glyph: String::new(),
+            value: String::new(),
+            chevron: false,
+            available: true,
+        });
     }
     rows.push(Row::Rule);
-    rows.push(Row::Action { id: BACK_ID.into(), label: i18n.tr("plugins.back.label"), glyph: String::new(), value: i18n.tr("plugins.back.value"), chevron: true });
+    rows.push(Row::Action {
+        id: BACK_ID.into(),
+        label: i18n.tr("plugins.back.label"),
+        glyph: String::new(),
+        value: String::new(),
+        chevron: true,
+        available: true,
+    });
     rows
 }
 

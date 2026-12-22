@@ -55,6 +55,7 @@ pub(super) fn check(cx: &mut TestAppContext, corner: f32) {
                 path::chrome::Inputs {
                     preview: None,
                     view: crate::window::startup::View::List,
+                    sidebar: None,
                     back: true,
                     up: true,
                     filter: true,
@@ -255,7 +256,7 @@ fn scrollbar(cx: &mut TestAppContext, corner: f32) {
                         && quad
                             .background
                             .as_solid()
-                            .is_some_and(|ink| (ink.a - 0.5).abs() < 0.01)
+                            .is_some_and(|ink| (ink.a - crate::controls::THUMB).abs() < 0.01)
                 })
                 .collect();
             assert!(

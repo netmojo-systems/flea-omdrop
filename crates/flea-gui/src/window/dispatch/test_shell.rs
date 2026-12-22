@@ -129,6 +129,11 @@ fn build_at<'a>(
         r#"{{{settings},"places":{{"rail":"shown","showHome":true,"showTrash":true{places}}}}}"#
     ))
     .unwrap();
+    let document = if document.get("menu").is_none() {
+        crate::state::tests::without_custom_actions(document)
+    } else {
+        document
+    };
     let home = std::env::var("HOME").unwrap_or_else(|_| "/".into());
     let launch = Launch::resolve(
         Settings::from_json(document),
@@ -189,7 +194,7 @@ thread_local! {
 }
 
 /// The request lines sent since the last call, from every backend the window started.
-pub(super) fn sent() -> Vec<String> {
+pub(in crate::window) fn sent() -> Vec<String> {
     SENT.with(|sent| {
         let mut out = Vec::new();
         for lines in sent.borrow_mut().iter_mut() {
@@ -201,7 +206,7 @@ pub(super) fn sent() -> Vec<String> {
     })
 }
 
-pub(super) fn row(name: &str, dir: bool) -> RowFacts {
+pub(in crate::window) fn row(name: &str, dir: bool) -> RowFacts {
     RowFacts {
         source: Some(format!("1:2:{}", if dir { 0o040000 } else { 0o100000 })),
         name: name.into(),

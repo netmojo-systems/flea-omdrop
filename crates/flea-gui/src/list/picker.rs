@@ -7,7 +7,7 @@ use crate::grid::element::pictures::paint_in_slot;
 use crate::row::marks::{ClipMark, Mark};
 use gpui::{outline, point, px, size, App, BorderStyle, Bounds, Hsla, Pixels, Window};
 
-/// Fit a local YYYY-MM-DD and both bold sort directions without sampling entries.
+/// Fit the chosen local date format and both bold sort directions without sampling entries.
 pub(super) fn widths(
     state: &super::ListState,
     advance: f32,
@@ -38,10 +38,16 @@ pub(super) fn widths(
         .filter_map(|n| char::from_u32(words.locale.zero_digit as u32 + n))
         .map(|digit| measure(&digit.to_string(), &face.font))
         .fold(advance, f32::max);
-    let date = (8. * digit + 2. * measure("-", &face.font)).max(10. * advance);
+    let dashes = 2. * measure("-", &face.font);
+    let date = if state.view.picker_modified_time {
+        let separators = dashes + measure(" ", &face.font) + measure(":", &face.font);
+        (12. * digit + separators).max(16. * advance)
+    } else {
+        (8. * digit + dashes).max(10. * advance).max(80.)
+    };
     StoredWidths::default()
         .with(Column::Size, width(&words.size, 70_f32.max(9. * advance)))
-        .with(Column::Date, width(&words.modified, 80_f32.max(date)))
+        .with(Column::Date, width(&words.modified, date))
 }
 
 pub fn check_size(small: f32, hairline: f32) -> f32 {
@@ -56,9 +62,18 @@ pub fn leading(view: &ListView, metrics: &Metrics) -> f32 {
     }
 }
 
-/// A checked box sits on the selection plate, so its frame and mark draw in the plate's lifted icon ink.
-pub fn checked_ink(palette: &Palette) -> Hsla {
-    palette.selection.icon
+// An opaque selection or glass can erase the accent silhouette. Keep the shared fill and tick.
+pub(crate) fn check_outline(palette: &Palette, plane: Hsla) -> Option<Hsla> {
+    use crate::palette::{color, BACKDROP_LIMITS, NAME_CONTRAST};
+    let accent = color(palette.controls.focus).quantized();
+    let wash = color(palette.selection.fill);
+    BACKDROP_LIMITS
+        .into_iter()
+        .any(|backdrop| {
+            let base = color(plane).over(backdrop).quantized();
+            flea::theme::ratio(accent, wash.over(base).quantized()) < NAME_CONTRAST
+        })
+        .then_some(palette.selection.icon)
 }
 
 pub fn checkbox(
@@ -68,28 +83,40 @@ pub fn checkbox(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let ink = if checked {
-        checked_ink(palette)
+    let radius = px(crate::controls::radius(crate::compositor::corner(cx), 3.));
+    if !checked {
+        let mut frame = outline(bounds, palette.controls.off, BorderStyle::Solid);
+        frame.border_widths = px(2.).into();
+        frame.corner_radii = radius.into();
+        window.paint_quad(frame);
     } else {
-        crate::presentation::frames::Frames::from_palette(palette, crate::compositor::corner(cx))
-            .ink
-    };
-    let mut frame = outline(bounds, ink, BorderStyle::Solid);
-    frame.border_widths = px(2.).into();
-    frame.corner_radii = px(crate::compositor::corner(cx) / 2.).into();
-    window.paint_quad(frame);
-    if checked {
-        let inset = px(4.);
+        use crate::window::glass::producers;
+        let plane = producers::color(producers::Producer::Listing, palette.background, window, cx);
+        if let Some(edge) = check_outline(palette, plane) {
+            let outer = if radius > px(0.) {
+                radius + px(1.)
+            } else {
+                radius
+            };
+            window.paint_quad(gpui::fill(bounds.dilate(px(1.)), edge).corner_radii(outer));
+        }
+        let plate = crate::controls::checkbox_fill(palette.controls, true);
+        let ink = palette.controls.on_accent;
+        window.paint_quad(gpui::fill(bounds, plate).corner_radii(radius));
+        let tick = px(crate::controls::checkbox_tick_size(f32::from(
+            bounds.size.width.min(bounds.size.height),
+        )));
         let inner = Bounds::new(
-            bounds.origin + point(inset, inset),
-            size(
-                (bounds.size.width - inset * 2.).max(px(0.)),
-                (bounds.size.height - inset * 2.).max(px(0.)),
-            ),
+            bounds.origin
+                + point(
+                    (bounds.size.width - tick) / 2.,
+                    (bounds.size.height - tick) / 2.,
+                ),
+            size(tick, tick),
         );
-        if let Some((key, data)) = crate::g2::settings_pages::glyphs::svg("check") {
+        if let Some((key, data)) = crate::g2::settings_pages::glyphs::svg("checkmark-bold") {
             let _ = window.paint_svg(
-                inner,
+                crate::controls::snapped(inner, window),
                 key,
                 Some(data),
                 gpui::TransformationMatrix::unit(),
@@ -136,12 +163,12 @@ pub(super) fn paint_check(
 
 impl super::RowState {
     pub(super) fn wash(self, palette: &Palette, focused: bool) -> Option<Hsla> {
-        if self.selected {
-            Some(palette.selection.fill)
-        } else if self.drop_target || (self.cursor && focused) {
+        if self.drop_target {
             Some(palette.accent.opacity(super::CURSOR_WASH))
+        } else if self.selected {
+            Some(palette.selection.fill)
         } else if self.cursor {
-            Some(palette.foreground.opacity(super::GREY_CURSOR))
+            Some(crate::controls::cursor_wash(palette.foreground, focused))
         } else if self.hover_lit {
             Some(palette.foreground.opacity(super::HOVER))
         } else {
@@ -245,4 +272,59 @@ pub(super) fn paint_icon(
         )));
     }
     (1, 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::widths;
+    use crate::list::{
+        bench::{bench_typeface, english, held, open, real_cx},
+        columns::Column,
+        ListState,
+    };
+    use crate::row::format::{date_text, Words};
+
+    #[test]
+    fn date_width_fits_localized_stamp_and_drops_whole_in_a_narrow_picker() {
+        let mut app = real_cx();
+        let window = open(&mut app, held(Vec::new()), 760., 320.);
+        window
+            .update(&mut app, |_, window, _| {
+                let mut words = Words::from_catalog(&english());
+                words.locale.zero_digit = '\u{06f0}';
+                let mut state = ListState::with_words(bench_typeface(), words);
+                state.view.picker = Some(false);
+                let advance = state.advance(window).caption;
+                let compact = widths(&state, advance, window).get(Column::Date).unwrap();
+                state.view.picker_modified_time = true;
+                state.invalidate_text();
+                let full = widths(&state, advance, window).get(Column::Date).unwrap();
+                let stamp = date_text(1_760_600_000, &state.view.words);
+                let measured = window.text_system().layout_line(
+                    &stamp,
+                    state.typeface.caption,
+                    &[crate::list::row_text::run_of(
+                        stamp.len(),
+                        &state.typeface.font,
+                    )],
+                    None,
+                );
+                assert!(full > compact);
+                assert!(full as f32 >= 16. * advance);
+                assert!(full as f32 >= f32::from(measured.width));
+                assert_eq!(
+                    state
+                        .layout(760., window)
+                        .2
+                        .cell(Column::Date)
+                        .unwrap()
+                        .width,
+                    full as f32
+                );
+                let (_, _, narrow) = state.layout(115., window);
+                assert!(!narrow.shown(Column::Date));
+                assert!(narrow.name.width > 0.);
+            })
+            .unwrap();
+    }
 }

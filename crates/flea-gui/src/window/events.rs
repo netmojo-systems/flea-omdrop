@@ -32,6 +32,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.receive_one(side, event, window, cx);
+        self.cancel_covered_input(cx);
         cx.notify();
     }
 
@@ -42,13 +43,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(event) = self.backend_line(side, event, window, cx) else {
+        let Some((event, identity)) = self.routed_backend_event(side, event, window, cx) else {
             return;
         };
-        let Some(event) = self.plugin_place_event(side, event) else {
-            return;
-        };
-        let event = self.filesystem_flags(side, event);
+        let (event, system) = self.filesystem_flags(side, event);
         let paths_reply = match &event {
             BackendEvent::Paths(_) => true,
             BackendEvent::Refused {
@@ -191,7 +189,17 @@ impl Shell {
         let Some(host) = &mut self.panes[side] else {
             return;
         };
-        host.grid_refusal(&event);
+        match host.refuse_jump(&event) {
+            crate::input::jump::JumpRefusal::Retired => {
+                self.finish_jump(side, cx);
+                return;
+            }
+            crate::input::jump::JumpRefusal::Active => {}
+            crate::input::jump::JumpRefusal::None => {
+                host.grid_refusal(&event);
+            }
+        }
+        host.prune_jump();
         let before = host.pane.path().to_owned();
         let event = match event {
             BackendEvent::Plugins(_) => unreachable!("plugins handled above"),
@@ -212,7 +220,7 @@ impl Shell {
             BackendEvent::Producer(_) | BackendEvent::Operations(_) => {
                 unreachable!("producer handled above")
             }
-            BackendEvent::Session { .. } => unreachable!(),
+            BackendEvent::Session { .. } | BackendEvent::FolderListed { .. } => unreachable!(),
             BackendEvent::Garbled(_) => unreachable!("refused as parse above"),
             BackendEvent::ListDetails(reply) => {
                 if self.list_details(side, reply, cx) {
@@ -222,7 +230,7 @@ impl Shell {
             }
             BackendEvent::Filesystem(facts) => {
                 let supported = self.can_tag(side);
-                self.filesystem_answer(side, facts, cx);
+                self.filesystem_answer(side, facts, system, cx);
                 if supported != self.can_tag(side) {
                     self.refresh_tag_capability(side, window, cx);
                 }
@@ -334,7 +342,13 @@ impl Shell {
                 if matches!(reply, flea::protocol::Reply::Rows { .. }) {
                     host.nav.refresh_size_anchor(&host.pane, &host.selected);
                 }
-                let received = host.pane.receive(reply);
+                let received = host
+                    .pane
+                    .receive_listing_reply(reply, identity, host.pane.now());
+                host.prune_jump();
+                if received.is_err() || (failure.is_some() && matches!(received, Ok(true))) {
+                    host.cancel_pending_input();
+                }
                 if host.pane.swap.has_ready() || !host.pane.busy() {
                     host.garbled_wait = None;
                 }
@@ -387,7 +401,7 @@ impl Shell {
                 }
             }
         }
-        self.opener_archive_ready(side, window, cx);
+        self.opener_row_ready(side, window, cx);
         self.search_landed(side, false, window, cx);
         self.settle_dual(window, cx);
         self.after_navigation(side, &before, window, cx);

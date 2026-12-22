@@ -12,9 +12,9 @@ fn place_rows() {
         0,
     );
     check(
-        "and a list it could not read switches nothing on",
-        place_menu(None, false).len(),
-        0,
+        "an unset list enables the Places menu",
+        place_menu(Some(&strings(super::inventory::SHIPPED_HIDDEN)), false).is_empty(),
+        false,
     );
     check(
         "a Places row offers the path rows and nothing that cuts, sends or destroys",
@@ -24,8 +24,7 @@ fn place_rows() {
     check(
         "a Favorites row offers Rename immediately before Remove",
         labels(&i18n, &place_menu(Some(&[]), true)),
-        "Open|Open in New Tab|Open in Terminal|Copy Path|Rename\u{2026}|Remove from Favorites"
-            .into(),
+        "Open|Open in New Tab|Open in Terminal|Copy Path|Rename|Remove from Favorites".into(),
     );
     let rows = place_menu(Some(&[]), false);
     let copy = entry(&rows, "copypath").unwrap();
@@ -281,7 +280,7 @@ fn favourite_rename_requires_an_index_in_both_menu_modes() {
             RailMenu::Place { key, rows } | RailMenu::LegacyFavourite { key, rows } => (key, rows),
             _ => panic!("a saved favorite has a menu"),
         };
-        assert!(labels(&i18n, &rows).ends_with("Rename\u{2026}|Remove from Favorites"));
+        assert!(labels(&i18n, &rows).ends_with("Rename|Remove from Favorites"));
         assert_eq!(
             entry(&rows, "renameFavourite").and_then(|row| row.glyph),
             Some("rename")

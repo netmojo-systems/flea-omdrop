@@ -25,7 +25,7 @@ fn a_folder_chosen_for_one_tool_never_reaches_another(cx: &mut TestAppContext) {
     let ((first, a), (second, b)) = (omdrop_stand_in("folder-a"), omdrop_stand_in("folder-b"));
     let (backend, _lines) = Backend::test_lines();
     let (shell, cx) = cx.add_window_view(|_, cx| shell_with(backend, cx));
-    let owly = (Stack::Owly, String::new());
+    let owly = (Stack::Flea, String::new());
     let opened_under_a = shell.update_in(cx, |shell, window, cx| {
         let _ = shell.menu.providers.omdrop.facts(&a);
         // Opened while owly ran AirDrop: Omdrop, running it now, is not told.

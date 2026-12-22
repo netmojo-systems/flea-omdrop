@@ -217,7 +217,7 @@ fn a_running_receiver_with_the_radio_down_shows_and_can_be_turned_off() {
         "no lookup without the radio"
     );
     let page = om.page("/d", "h");
-    assert!(page.receiving && page.contacts && page.omdrop, "{page:?}");
+    assert!(page.receiving && page.audience == "contacts", "{page:?}");
     let (_, argv) = started(&om.receiving_off(), Proc::Radio).expect("Off reaches the receiver");
     assert_eq!(argv, ["/usr/bin/omdrop", "off"]);
 }
@@ -288,7 +288,7 @@ fn the_page_shows_omdrops_own_name_and_folder_and_a_new_folder_goes_to_omdrop_di
         (page.folder.as_str(), page.shown_as.as_str()),
         ("/home/u/Inbox", "Omarchy")
     );
-    assert!(page.omdrop && page.receiving && !page.contacts);
+    assert!(page.receiving && page.audience == "everyone");
     assert_eq!(
         om.folder_argv("/home/u/New").unwrap().argv,
         [

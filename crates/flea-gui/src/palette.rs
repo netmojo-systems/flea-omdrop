@@ -1,6 +1,9 @@
 pub use crate::window::glass::Inputs as GlassInputs;
 use flea::colours;
+use flea::ui_logic_rail_places::tagtheme::tag_theme_filled;
 use gpui::{Global, Hsla, Rgba};
+
+const DEFAULT_ACCENT: u32 = 0x7aa2f7;
 
 #[cfg(test)]
 mod consumer_tests;
@@ -26,6 +29,8 @@ pub struct Theme {
     pub marked: Hsla,
     /// The palette's selection_foreground when it reads on the marked plate.
     pub marked_ink: Option<Hsla>,
+    /// Shell controls or the palette's selection pair resolved the marked plate.
+    pub selection_overridden: bool,
     /// ThemeColors.qml's muted, metadata, frame, link, program and error inks, resolved by the shared theme core.
     pub muted: Hsla,
     pub metadata: Hsla,
@@ -161,11 +166,16 @@ pub struct ParsedTheme(pub bool);
 
 impl Global for ParsedTheme {}
 
+pub(crate) mod controls;
 mod defaults;
 mod desktop;
 mod selection;
-pub(crate) use desktop::{control_ink, header_ink, on_ground, row_control, small_label};
-pub(crate) use selection::{RowIcons, Selection, TARGET as SELECTION_CONTRAST_TARGET};
+pub(crate) use desktop::{
+    control_ink, header_ink, on_ground, opaque_label, row_control, small_label,
+};
+#[cfg(test)]
+pub(crate) use selection::TARGET as SELECTION_CONTRAST_TARGET;
+pub(crate) use selection::{RowIcons, Selection};
 
 /// The requested output-image background, independent of the window theme.
 pub(crate) fn output_background(
@@ -192,6 +202,17 @@ impl Theme {
     }
 
     pub fn from_text_observed(text: &str) -> (Self, ParsedTheme) {
+        let (mut theme, parsed) = Self::parse_tokens(text);
+        if colours::entries(text)
+            .iter()
+            .any(|(key, _)| *key == "background")
+        {
+            theme.fit_gui_inks();
+        }
+        (theme, parsed)
+    }
+
+    pub(crate) fn parse_tokens(text: &str) -> (Self, ParsedTheme) {
         let values: Vec<_> = colours::entries(text)
             .into_iter()
             .filter_map(|(key, hex)| Some((key, u32::from_str_radix(&hex[1..], 16).ok()?)))
@@ -206,7 +227,10 @@ impl Theme {
         let fallback_ink = 0xcacccc;
         let background = pick(&["background", "color0"], 0x101315);
         let foreground = pick(&["foreground", "color7"], fallback_ink);
-        let accent = pick(&["accent", "blue", "color4"], foreground);
+        let accent = pick(
+            &["accent", "blue", "color4", "foreground", "color7"],
+            DEFAULT_ACCENT,
+        );
         // ui/js/Palette.js:18 SURFACE_KEYS with ui/Theme.qml:46 fallbackColor.surface, the ground Theme.qml:330 lifts against.
         let surface = pick(&["dark_background", "background", "selection"], 0x181825);
         // src/theme/tokens.rs takes the last red or color1 line, else #a55555, as Commons.Color.urgent.
@@ -224,6 +248,9 @@ impl Theme {
         // The colour roles need no shell or font input, so an empty shell and the stock family resolve them.
         let resolved = flea::theme::Theme::resolve(text, "", "", None, "monospace");
         let marked = resolved.marked(color(gpui::rgb(accent).into()));
+        let selection_overridden = values
+            .iter()
+            .any(|(key, _)| matches!(*key, "selection_background" | "selection_foreground"));
         let core = resolved.colors;
         let roles = Roles::from_core(&core);
         let hex = |value: u32| format!("#{value:06x}");
@@ -260,7 +287,7 @@ impl Theme {
         let gutter = ink(&flea::ui_logic_doc_preview::code::gutter_ink(
             &muted, &ground, &plane,
         ));
-        let tags = flea::ui_logic_rail_places::tagtheme::tag_theme(
+        let tags = tag_theme_filled(
             |key| {
                 named
                     .iter()
@@ -272,7 +299,7 @@ impl Theme {
             &plane,
         );
         let theme = Self {
-            tag_listing_inks: tags.colors.each_ref().map(|hex| ink(hex)),
+            tag_listing_inks: tags.colors.map(|swatch| ink(&swatch)),
             glass: Default::default(),
             high_contrast: false,
             background: gpui::rgb(background).into(),
@@ -283,6 +310,7 @@ impl Theme {
             accent_frame: gpui::rgb(frame).into(),
             marked: role(marked.fill),
             marked_ink: marked.ink.map(role),
+            selection_overridden,
             muted: roles.muted,
             metadata: roles.metadata,
             metadata_frame: roles.metadata_frame,
@@ -300,7 +328,7 @@ impl Theme {
                 ink(&lifted[6]),
             ],
             gutter,
-            tag_menu_inks: tags.menu_colors.each_ref().map(|hex| ink(hex)),
+            tag_menu_inks: tags.menu_colors.map(|swatch| ink(&swatch)),
             urgent: gpui::rgb(urgent).into(),
         };
         // ui/js/Palette.js:31-33 isPalette: any parsed colour makes the theme ready, ui/Theme.qml:357.
@@ -323,6 +351,7 @@ impl Theme {
             let marked = core.marked(color(self.accent));
             self.marked = role(marked.fill);
             self.marked_ink = marked.ink.map(role);
+            self.selection_overridden = true;
         }
         self
     }

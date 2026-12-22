@@ -76,11 +76,12 @@ pub(crate) mod text_input;
 mod tight_window_tests;
 mod transitions;
 mod unlock;
+pub(crate) mod user_key_goto;
 pub(crate) mod user_keys;
 #[cfg(test)]
 mod user_keys_replace_tests;
 #[cfg(test)]
-mod user_keys_tests;
+pub(crate) mod user_keys_tests;
 #[cfg(test)]
 mod vf6_tests;
 

@@ -8,7 +8,6 @@ use flea::{
     json::escape,
     jsondoc::{self, Json},
     ui_logic_context_menus::build::Context as MenuContext,
-    ui_logic_file_ops::collide::{self, Request},
     ui_logic_send_share::{
         dropbox,
         providers::{self, Role},
@@ -16,7 +15,7 @@ use flea::{
 };
 use gpui::{Context, Subscription, Window};
 #[path = "join_process.rs"]
-mod process;
+pub(super) mod process;
 
 /// Each pane backend numbers its own requests, so each keeps its own ProviderSend and facts ask.
 #[derive(Default)]
@@ -29,16 +28,26 @@ pub(crate) struct Senders {
     pub(super) account: [dropbox::Account; 2],
     pub(super) destination: [Option<bool>; 2],
     pub(super) activation: Option<super::activation::Activation>,
-    // Dropped first: a closing window waits for owly's teardown before it lets go of the machine's radio.
+    // Dropped first: a closing window waits for AirDrop teardown before it lets go of the machine's radio.
     pub(crate) airdrop_pids: super::airdrop_pids::Pids,
-    // Omdrop's lookups; its on and off are never held here.
     pub(crate) omdrop_pids: super::airdrop_pids::Pids,
     pub(crate) airdrop: super::airdrop::AirDrop,
-    // AirDrop when Omdrop runs it in place of owly.
     pub(crate) omdrop: super::airdrop_omdrop::Omdrop,
     // The host name the AirDrop page shows, read each time Settings shows the page.
     pub(crate) airdrop_host: String,
     chosen: Option<Subscription>,
+}
+
+impl Senders {
+    pub(super) fn pids(
+        &mut self,
+        stack: flea::ui_logic_send_share::omdrop::Stack,
+    ) -> &mut super::airdrop_pids::Pids {
+        match stack {
+            flea::ui_logic_send_share::omdrop::Stack::Flea => &mut self.airdrop_pids,
+            flea::ui_logic_send_share::omdrop::Stack::Omdrop => &mut self.omdrop_pids,
+        }
+    }
 }
 
 // The pane backend's ordered pipe; false when that backend is gone.
@@ -73,6 +82,9 @@ impl Shell {
     pub(crate) fn providers_menu_closed(&mut self) {
         self.menu.providers.activation = None;
         self.airdrop_menu_closed();
+        for sender in &mut self.menu.providers.sides {
+            sender.flux.clear();
+        }
         for sender in &self.menu.rclone {
             sender.borrow_mut().menu_closed();
         }
@@ -210,8 +222,12 @@ impl Shell {
             only,
         );
         self.provider_actions(side, actions, window, cx);
-        let tools = (facts.owly_command.as_str(), facts.omdrop_command.as_str());
-        self.airdrop_facts(side, tools, window, cx);
+        self.airdrop_facts(
+            side,
+            (&facts.airdrop_command, &facts.omdrop_command, facts.native_awdl),
+            window,
+            cx,
+        );
         let path = self.menu.providers.account[side].path.clone();
         let capture = self
             .menu
@@ -244,6 +260,10 @@ impl Shell {
             self.declared_menu_plugins("send-target")
                 .any(|p| p.manifest.id == role.plugin_id())
         };
+        context.flux_installed = sender.row_on(Role::Flux) && declared(Role::Flux);
+        context.flux_refreshing = sender.flux.checking();
+        context.flux_code.clone_from(&sender.flux.status.code);
+        context.flux_peers.clone_from(&sender.flux.status.peers);
         context.taildrop_installed = sender.row_on(Role::Tailscale) && declared(Role::Tailscale);
         context.taildrop_peers = sender.peers_for(Role::Tailscale);
         context.taildrop_refreshing = sender.taildrop_refreshing();
@@ -310,82 +330,6 @@ impl Shell {
                 shell.provider_chosen(chosen, window, cx);
             },
         ));
-    }
-
-    // A checked provider row: claim it, dispatch through this side's sender, then close the snapshot.
-    pub(crate) fn provider_chosen(
-        &mut self,
-        chosen: &crate::g2::context_menus::join::Chosen,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let side = chosen.captured.side;
-        if !matches!(
-            chosen.action.as_str(),
-            "localsend" | "taildrop" | "sharelink" | "dropbox" | "airdrop"
-        ) || chosen.captured.background
-            || self.panes.get(side).and_then(Option::as_ref).is_none()
-            || !chosen.claim()
-        {
-            return;
-        }
-        let catalog = self.locale.catalog.clone();
-        let id = chosen.captured.id;
-        let actions = match chosen.action.as_str() {
-            "localsend" => {
-                let backend = self.panes[side]
-                    .as_ref()
-                    .and_then(|host| host.backend.as_ref());
-                self.menu.providers.sides[side].send_localsend(
-                    &Pipe(backend),
-                    &chosen.leaf,
-                    &chosen.paths,
-                    &catalog,
-                )
-            }
-            "airdrop" => {
-                self.airdrop_chosen(side, &chosen.leaf, &chosen.paths, window, cx);
-                Vec::new()
-            }
-            "taildrop" => chosen
-                .paths
-                .iter()
-                .flat_map(|path| {
-                    self.menu.providers.sides[side].send_taildrop(
-                        &chosen.leaf,
-                        std::slice::from_ref(path),
-                        &catalog,
-                    )
-                })
-                .collect(),
-            "sharelink" => {
-                let path = match chosen.paths.as_slice() {
-                    [only] => only.as_str(),
-                    _ => "",
-                };
-                self.menu.providers.sides[side].copy_share_link(path, &catalog)
-            }
-            _ => {
-                let dest = self.menu.providers.account[side].path.clone();
-                if self.menu.providers.destination[side] == Some(true)
-                    && !dest.is_empty()
-                    && self.menu.providers.sides[side].dropbox_ready()
-                {
-                    let request = Request::new()
-                        .with("c", &collide::text("transfer"))
-                        .with("op", &collide::text("move"))
-                        .with("menuId", &id.to_string())
-                        .with("dest", &collide::text(&dest));
-                    self.ask_operation(side, &request, &[], false, window, cx);
-                    Vec::new()
-                } else {
-                    vec![Action::Say(catalog.tr("send.providers.menu_stale"), true)]
-                }
-            }
-        };
-        let close = format!("{{\"c\":\"menuaction\",\"op\":\"close\",\"id\":{id}}}");
-        self.menu_send(side, close, cx);
-        self.provider_actions(side, actions, window, cx);
     }
 }
 

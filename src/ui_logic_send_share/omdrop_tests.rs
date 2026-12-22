@@ -1,13 +1,52 @@
 use super::*;
 
 #[test]
-fn owly_wins_when_both_are_installed_and_neither_is_no_airdrop() {
-    assert_eq!(pick("/usr/bin/owly", "/usr/bin/omdrop").map(|t| t.stack), Some(Stack::Owly));
+fn omdrop_wins_when_native_awdl_is_present_else_bundled_flea_airdrop() {
     assert_eq!(
-        pick("", "/usr/bin/omdrop"),
+        pick("/usr/bin/flea-airdrop", "/usr/bin/omdrop", true),
         Some(Tool { stack: Stack::Omdrop, path: "/usr/bin/omdrop".into() })
     );
-    assert_eq!(pick("", ""), None);
+    assert_eq!(
+        pick("/usr/bin/flea-airdrop", "/usr/bin/omdrop", false),
+        Some(Tool { stack: Stack::Flea, path: "/usr/bin/flea-airdrop".into() })
+    );
+    assert_eq!(
+        pick("/usr/bin/flea-airdrop", "", true),
+        Some(Tool { stack: Stack::Flea, path: "/usr/bin/flea-airdrop".into() })
+    );
+    assert_eq!(
+        pick("", "/usr/bin/omdrop", false),
+        Some(Tool { stack: Stack::Omdrop, path: "/usr/bin/omdrop".into() })
+    );
+    assert_eq!(pick("", "", true), None);
+    assert_eq!(pick("", "", false), None);
+}
+
+#[test]
+fn native_awdl_detection_distinguishes_brcmfmac_from_tun_and_absent() {
+    let root = std::env::temp_dir().join(format!("flea-omdrop-awdl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    assert!(!has_native_awdl_at(&root));
+
+    // A userspace TUN awdl0 (Owly / flea-airdrop injection) is not native AWDL hardware.
+    let awdl = root.join("sys/class/net/awdl0");
+    std::fs::create_dir_all(&awdl).unwrap();
+    std::fs::write(awdl.join("tun_flags"), "0x1002\n").unwrap();
+    assert!(!has_native_awdl_at(&root));
+
+    std::fs::remove_file(awdl.join("tun_flags")).unwrap();
+    assert!(has_native_awdl_at(&root));
+
+    // Explicit brcmfmac parameter=0 disables native AWDL even if awdl0 exists.
+    let params = root.join("sys/module/brcmfmac/parameters");
+    std::fs::create_dir_all(&params).unwrap();
+    std::fs::write(params.join("awdl"), "0\n").unwrap();
+    assert!(!has_native_awdl_at(&root));
+
+    std::fs::write(params.join("awdl"), "1\n").unwrap();
+    assert!(has_native_awdl_at(&root));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -65,7 +104,15 @@ fn argv_keeps_files_after_the_double_dash_and_bounds_the_status_run() {
     let files = ["-a.png".to_string(), "b c.jpg".to_string()];
     assert_eq!(
         send_argv("/usr/bin/omdrop", "f2:f2:ee:c4:5a:f7", &files),
-        ["setsid", "-w", "/usr/bin/omdrop", "send", "--to=f2:f2:ee:c4:5a:f7", "--", "-a.png", "b c.jpg"]
+        ["/usr/bin/omdrop", "send", "--to=f2:f2:ee:c4:5a:f7", "--", "-a.png", "b c.jpg"]
+    );
+    assert_eq!(
+        on_audience_argv("/usr/bin/omdrop", Some("everyone")),
+        ["setsid", "-w", "/usr/bin/omdrop", "on", "-e"]
+    );
+    assert_eq!(
+        on_audience_argv("/usr/bin/omdrop", Some("contacts")),
+        ["setsid", "-w", "/usr/bin/omdrop", "on", "-c"]
     );
     assert_eq!(
         status_argv("/usr/bin/omdrop"),

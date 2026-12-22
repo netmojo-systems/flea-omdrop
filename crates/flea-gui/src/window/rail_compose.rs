@@ -129,11 +129,14 @@ impl Shell {
         let Some(join) = &self.rail else {
             return;
         };
-        let viewport = self.seam.viewport().unwrap_or(window.viewport_size());
-        let mode =
-            self.launch
-                .settings
-                .rail_mode(viewport.width.into(), self.view, self.dual_min());
+        let mode = self.launch.settings.rail_mode(
+            self.rail_window_width(window),
+            self.view,
+            self.dual_min(),
+        );
+        if mode != Mode::Docked {
+            self.launch.settings.rail_pinned = false;
+        }
         crate::window::glass::rail_overlay(window, mode == Mode::Overlay, cx);
         let mut shared = false;
         if join.host.read(cx).rail.mode() != mode {
@@ -157,6 +160,7 @@ impl Shell {
             context: flea::keys::Context::Rail,
         });
         let held = self.dual_focus.rail.contains_focused(window, cx);
+        let focus_blocked = self.wheel_blocked(cx);
         let changed = join.host.read(cx).rail.wants().focus != held;
         if changed {
             join.host.update(cx, |host, cx| host.focus(held, cx));
@@ -176,9 +180,12 @@ impl Shell {
         let changed = join.places.update(cx, |producer, cx| {
             producer.side = self.focus_side;
             let mut model = producer.model.borrow_mut();
-            let changed =
-                model.focused != held || model.menu_open != menu_open || producer.typeface != face;
+            let changed = model.focused != held
+                || model.focus_blocked != focus_blocked
+                || model.menu_open != menu_open
+                || producer.typeface != face;
             model.focused = held;
+            model.focus_blocked = focus_blocked;
             model.menu_open = menu_open;
             model.corner = self.corner;
             drop(model);

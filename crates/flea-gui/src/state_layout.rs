@@ -12,6 +12,14 @@ impl Shell {
         self.geometry_for(self.view, window)
     }
 
+    pub(crate) fn rail_window_width(&self, window: &Window) -> f32 {
+        self.seam
+            .viewport()
+            .unwrap_or(window.viewport_size())
+            .width
+            .into()
+    }
+
     pub(crate) fn geometry_for(&self, view: View, window: &Window) -> Geometry {
         let viewport = self.seam.viewport().unwrap_or(window.viewport_size());
         let bar = self
@@ -45,9 +53,19 @@ impl Shell {
         geometry
     }
 
+    pub(crate) fn set_focus_side(&mut self, side: usize) {
+        if self.focus_side != side {
+            self.cancel_pending_input();
+            if self.view == View::Dual {
+                self.user_keys.goto.cancel();
+            }
+        }
+        self.focus_side = side;
+    }
+
     pub fn focus_pane(&mut self, side: usize, cx: &mut Context<Self>) {
         if side < 2 && (side == 0 || self.view == View::Dual) && self.panes[side].is_some() {
-            self.focus_side = side;
+            self.set_focus_side(side);
             self.focus_rail(false, cx);
             self.keyboard.context = flea::keys::Context::Listing;
             if self.view == View::Dual {

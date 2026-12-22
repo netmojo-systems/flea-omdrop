@@ -69,6 +69,7 @@ pub struct RowFacts {
     pub dir: bool,
     pub size: u64,
     pub mtime: i64,
+    pub birth: Option<i64>,
     pub mode: u32,
     pub icon: String,
     pub link: Option<String>,
@@ -116,6 +117,8 @@ pub struct ReplyEnvelope<'a> {
     pub writable: bool,
     /// The root `"changed"` field when present as a valid `usize`.
     pub changed: Option<usize>,
+    /// Device and inode from the directory handle that produced a folder listing.
+    pub folder_identity: Option<(u64, u64)>,
 }
 
 /// Reads fields from their own object, so nested row keys cannot impersonate the envelope.

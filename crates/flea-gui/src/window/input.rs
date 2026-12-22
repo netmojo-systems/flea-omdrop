@@ -59,7 +59,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Any later key takes the keyboard back from an Enter still waiting on its rows.
+        // A later key takes the keyboard back from a cursor action still waiting on its rows.
+        self.retire_cursor_waits(cx);
         for host in self.panes.iter_mut().flatten() {
             host.filter.enter_after = None;
             host.search.enter_after = None;
@@ -288,10 +289,11 @@ impl Shell {
                     None
                 };
                 match bound {
-                    Some(crate::window::user_keys::Bound::Builtin(action)) => action,
-                    Some(crate::window::user_keys::Bound::Plugin(id)) => {
-                        self.run_user_plugin_key(&id, event, window, cx);
-                        return;
+                    Some(bound) => {
+                        let Some(action) = bound.dispatch(self, event, window, cx) else {
+                            return;
+                        };
+                        action
                     }
                     None => {
                         self.unbound_listing_key(event, cx);
@@ -315,10 +317,11 @@ impl Shell {
                 };
                 match user {
                     None => action,
-                    Some(Some(crate::window::user_keys::Bound::Builtin(action))) => action,
-                    Some(Some(crate::window::user_keys::Bound::Plugin(id))) => {
-                        self.run_user_plugin_key(&id, event, window, cx);
-                        return;
+                    Some(Some(bound)) => {
+                        let Some(action) = bound.dispatch(self, event, window, cx) else {
+                            return;
+                        };
+                        action
                     }
                     Some(None) => {
                         self.unbound_listing_key(event, cx);
@@ -369,7 +372,7 @@ impl Shell {
         } else if action == "eject" {
             self.release_device(false, cx);
         } else if action == "print" {
-            // keys.toml's ctrl-p row (the menu's Print… hint); Print claims a refusal as well as an opened card.
+            // keys.toml's ctrl-p row (the menu's Print hint); Print claims a refusal as well as an opened card.
             self.output_print_key(window, cx);
         } else if action == flea::ui_logic_custom_actions::agent::ID {
             self.agent_key(cx);

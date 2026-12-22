@@ -44,12 +44,19 @@ impl Render for ChromeView {
                 Some(&owner.chrome.back),
             ),
             ("picker-up", "arrow-up", "up", Some(&owner.chrome.up)),
+            ("picker-search", "search", "search", None),
+            ("picker-filter", "filter", "filter", None),
             ("picker-list", "list", "viewList", None),
             ("picker-grid-view", "grid", "viewGrid", None),
         ];
         let mut controls = Vec::new();
         for (index, (id, glyph, action, focus)) in buttons.into_iter().enumerate() {
-            let selected = (index >= 2).then_some(mode == glyph);
+            let selected = match index {
+                TOOLBAR_SEARCH => Some(owner.search.owner.active()),
+                TOOLBAR_FILTER => Some(owner.find.owner.up()),
+                TOOLBAR_LIST | TOOLBAR_GRID => Some(mode == glyph),
+                _ => None,
+            };
             let enabled = owner.toolbar_enabled(index);
             let ink = palette.mark(enabled && selected.unwrap_or(true));
             let label = crate::path::chrome::action_label(&owner.locale.catalog, action);
@@ -71,12 +78,20 @@ impl Render for ChromeView {
                 controls.push(control.opacity(crate::list::CUT_DIM).child(mark));
                 continue;
             }
+            let focused = focus.is_some_and(|focus| focus.is_focused(window));
             if let Some(focus) = focus {
-                control = control
-                    .track_focus(focus)
-                    .when(focus.is_focused(window), |view| {
-                        view.border_1().border_color(palette.foreground)
-                    });
+                control = control.track_focus(focus);
+            }
+            if focused {
+                control = crate::controls::dialog_button(
+                    control,
+                    palette.controls,
+                    crate::compositor::corner(cx),
+                    flea::ui_logic_file_ops::card::ButtonState {
+                        focused,
+                        ..Default::default()
+                    },
+                );
             }
             let weak = self.picker.clone();
             control = control.on_a11y_action(Action::Click, move |_, window, cx| {
@@ -91,8 +106,9 @@ impl Render for ChromeView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .hover(|view| view.bg(palette.foreground.opacity(crate::list::HOVER)))
-                .active(|view| view.bg(palette.foreground.opacity(crate::list::GREY_CURSOR)))
+                .when(!focused, |pointer| {
+                    crate::controls::toolbar(pointer, palette.controls)
+                })
                 .child(mark)
                 .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                     let now = cx.background_executor().now();
@@ -149,6 +165,10 @@ impl Render for ChromeView {
 
 pub(super) const TOOLBAR_BACK: usize = 0;
 pub(super) const TOOLBAR_UP: usize = 1;
+pub(super) const TOOLBAR_SEARCH: usize = 2;
+pub(super) const TOOLBAR_FILTER: usize = 3;
+pub(super) const TOOLBAR_LIST: usize = 4;
+pub(super) const TOOLBAR_GRID: usize = 5;
 
 impl Picker {
     pub(super) fn toolbar_enabled(&self, index: usize) -> bool {
@@ -160,7 +180,17 @@ impl Picker {
             && match index {
                 TOOLBAR_BACK => !self.backend_unavailable() && self.can_go_back(),
                 TOOLBAR_UP => self.can_go_up(),
-                2 | 3 => true,
+                TOOLBAR_SEARCH => !self.backend_unavailable(),
+                TOOLBAR_FILTER => {
+                    !self.backend_unavailable()
+                        && (self.search.owner.active() || self.find.stamp.is_some())
+                }
+                TOOLBAR_LIST => true,
+                TOOLBAR_GRID => {
+                    !self.search.owner.active()
+                        || self.search.owner.session.kind
+                            != flea::ui_logic_file_search::Kind::Contents
+                }
                 _ => false,
             }
     }
@@ -173,8 +203,19 @@ impl Picker {
         match index {
             TOOLBAR_BACK => self.go_back(cx),
             TOOLBAR_UP => self.go_up(cx),
-            2 => self.user_set_view("list", cx),
-            _ => self.user_set_view("grid", cx),
+            TOOLBAR_SEARCH => {
+                if !self.search_exit(cx) {
+                    self.search_action("search", window, cx);
+                }
+            }
+            TOOLBAR_FILTER => {
+                if !self.find_escape(cx) {
+                    self.find_start(window, cx);
+                }
+            }
+            TOOLBAR_LIST => self.user_set_view("list", cx),
+            TOOLBAR_GRID => self.user_set_view("grid", cx),
+            _ => {}
         }
     }
 }
@@ -190,14 +231,14 @@ fn picker_toolbar_accepts_direct_activation_and_rechecks_modal_state(
         picker.update(cx, |picker, cx| {
             assert!(!picker.toolbar_enabled(0));
             picker.set_view("list", cx);
-            picker.toolbar_press(3, window, cx);
+            picker.toolbar_press(TOOLBAR_GRID, window, cx);
             assert_eq!(picker.browse.listing.read(cx).view_mode(), "grid");
             picker.chrome.menu = Some(0);
-            assert!(!picker.toolbar_enabled(2));
-            picker.toolbar_press(2, window, cx);
+            assert!(!picker.toolbar_enabled(TOOLBAR_LIST));
+            picker.toolbar_press(TOOLBAR_LIST, window, cx);
             assert_eq!(picker.browse.listing.read(cx).view_mode(), "grid");
             picker.chrome.menu = None;
-            picker.toolbar_press(2, window, cx);
+            picker.toolbar_press(TOOLBAR_LIST, window, cx);
             assert_eq!(picker.browse.listing.read(cx).view_mode(), "list");
         });
     });

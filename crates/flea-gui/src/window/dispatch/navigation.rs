@@ -50,12 +50,21 @@ pub(super) fn run(
         {
             return false
         }
+        "open" | "pageForward"
+            if !busy
+                && folder.is_none()
+                && shell.open_unloaded_cursor(side, event.action, window, cx) =>
+        {
+            return true;
+        }
         // Nav.js openCursor: a file row belongs to the opener, and Focus.js sends pageForward on one to the preview.
         "open" | "pageForward" if !busy && folder == Some(false) => return false,
         // Focus.js pageForward: with no loaded row the key is quiet.
         "pageForward" if !busy && folder.is_none() => return true,
         "open" | "pageForward" => Step::OpenCursor,
         "parent" => Step::Up,
+        "goHome" if shell.strip.home.starts_with('/') => Step::OpenPlace(shell.strip.home.clone()),
+        "goHome" => return true,
         "historyBack" => Step::Back,
         "historyForward" => Step::Forward,
         _ => return false,

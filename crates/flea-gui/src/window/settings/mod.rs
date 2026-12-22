@@ -38,6 +38,7 @@ mod review_tests;
 #[cfg(test)]
 mod service_tests;
 mod sheet;
+mod sheet_keyboard;
 pub(crate) mod store;
 #[cfg(test)]
 mod textsize_tests;
@@ -56,23 +57,12 @@ use crate::{
 use flea::jsondoc::Json;
 use gpui::{AppContext, Context, Entity, Subscription, Task, Window};
 
-// The Plugins page's lazy pane, the showing it last synced in, its queued backend requests and the two backends' readiness.
-#[derive(Default)]
-pub(crate) struct Plugins {
-    pub pane: Option<Entity<crate::g2::plugin_settings::view::PluginsPane>>,
-    pub shown: bool,
-    pub queue: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
-    #[cfg(test)]
-    pub flushed: Vec<String>,
-    pub backends: [bool; 2],
-}
-
 #[derive(Default)]
 pub(crate) struct Host {
     pub panel: Option<Entity<SettingsView>>,
     pub sheet: Option<Entity<SheetView>>,
     pub opened: bool,
-    pub plugins: Plugins,
+    pub plugins: plugins::Plugins,
     pub patches: store::Patches,
     pub pending: Vec<(u64, Json)>,
     // Revisions of Favorites operations the writer has not answered yet.
@@ -248,6 +238,8 @@ impl Shell {
     }
 
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_pending_input();
+        self.user_keys.goto.cancel();
         self.settings.sheet = None;
         self.settings.sheet_subscription = None;
         self.settings.sheet_sources_subscription = None;
@@ -280,11 +272,10 @@ impl Shell {
                 self.locale.catalog.clone(),
             );
             let typeface = self.settings_typeface(cx);
-            let cover = self.settings.cover.clone();
             let view = cx.new(|cx| {
                 let mut view = SettingsView::new(panel, cx);
                 view.typeface = typeface;
-                view.cover = cover;
+                view.cover = self.settings.cover.clone();
                 view
             });
             self.settings.subscriptions.push(cx.observe_in(
@@ -365,6 +356,7 @@ impl Shell {
                     }
                 }
             }
+            Request::SaveKeys(seen, change) => self.save_keys(seen, change, window, cx),
             Request::OpenSheet => self.open_sheet(window, cx),
             Request::Host(id) => self.settings_host_action(&id, window, cx),
             Request::MoveFavourite { from, to } => {

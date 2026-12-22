@@ -212,11 +212,16 @@ Labels, hints, units, option labels and placeholders have no separate length cap
 | `boolean` | Required Boolean `defaultValue`. | A Boolean is kept; another type or a missing value uses the default. |
 | `integer` | Required whole-number `min`, `max` and `defaultValue`. `min <= defaultValue <= max`. Optional `step` defaults to 1 when absent or not a supported whole number; a whole step must be at least 1. Optional string `unit`. | Finite numbers clamp to the endpoints or round to the nearest step measured from `min`. Half steps round upward inside the range. Both endpoints remain reachable even off the step grid. Wrong types use the default. |
 | `string` | Optional string `defaultValue` and `placeholder`, each defaulting to empty when absent or wrong type. Defaults truncate to 4,096 Unicode characters. | A string of at most 4,096 Unicode characters without NUL is kept. Otherwise the default is used. |
-| `choice` | Required `options` array with 1 to 16 objects. Each needs nonempty string `value` and string `label`. Required string `defaultValue` must match one option value. | An exact option value is kept. Any other value or type uses the default. |
+| `choice` | Required `options` array with 1 to 16 objects. Each needs nonempty string `value` and string `label`, and may add a `swatch` color written `#rrggbb`. Required string `defaultValue` must match one option value. | An exact option value is kept. Any other value or type uses the default. |
 
 Whole numbers in field definitions must be finite, integral and have absolute value below `9e15`.
 Integer defaults need not lie on the step grid. Wrong stored types return the declared default directly.
 Choice values should be unique for predictable controls, although the validator does not enforce uniqueness.
+Settings draws up to four labelled options as inline chips and longer lists as a dropdown menu.
+A palette with at least one swatch color, no repeated colors, and at most one option without a color uses
+a swatch strip under the label, with the chosen option named on the label line. Other choices use the
+labelled layouts.
+Left and Right step through the options while the dropdown is closed. Click a chip, swatch, or menu item to pick it.
 
 Replace the quick-start manifest with this complete settings example to exercise all four controls:
 
@@ -341,9 +346,11 @@ An operation error does not mark a healthy executable as failed.
 A user can bind a key to any enabled plugin's menu action, or to a built-in action, in
 `$XDG_CONFIG_HOME/flea/keys.toml` (`~/.config/flea/keys.toml` when the variable is unset). The file uses the
 table shape of Flea's own `keys.toml`, except every table (`[[text]]` included) names the chord with `key`
-(not `char`). A `[[ctrl]]`, `[[ctrlshift]]`, `[[shift]]`, `[[code]]` or `[[text]]` block
-holds `key` and `action` and applies to every preset. A `[[preset]]` block adds `name` (`default`, `vim`, `mac`,
-`windows` or `all`) and `mods` (`none`, `text`, `ctrl`, `shift`, `ctrlshift`, `alt`, `super`, `supershift` or
+(not `char`). The shorthand tables `[[ctrl]]`, `[[ctrlshift]]`, `[[shift]]`, `[[code]]`, `[[text]]`,
+`[[alt]]`, `[[super]]`, `[[supershift]]` and `[[superalt]]` hold `key` and `action` and apply to every
+preset. Chord tables accept ASCII punctuation as a symbol or key name, such as `"/"` or `"Slash"`.
+A `[[preset]]` block adds `name` (`default`, `vim`, `mac`, `windows` or `all`) and `mods` (`none`,
+`text`, `ctrl`, `shift`, `ctrlshift`, `alt`, `super`, `supershift` or
 `superalt`). A plugin action is named `plugin-id:action-id`. This binds Ctrl+Shift+K to the checksums example's
 Verify Checksum action:
 
@@ -353,9 +360,25 @@ key = "K"
 action = "example.checksums:sha256"
 ```
 
-Flea reads the file at start and again within two seconds of a change. A bound key runs the action exactly as
+A custom key can also open a folder in the focused pane, with Back returning to the previous folder:
+
+```toml keys=goto
+[[ctrlshift]]
+key = "D"
+action = "goto"
+path = "~/Downloads"
+```
+
+`goto` requires a nonempty `path` and is the only action that accepts one. Use an absolute path,
+`~` for your home folder, or `~/` followed by a path under your home folder. Flea resolves `~` when
+you press the key and treats environment variable names literally. The shortcut only runs from the
+file list. If the folder cannot be opened, the status bar names the path and the pane stays where it is.
+
+Flea reads the file at start and again within two seconds of a change. A plugin key runs the action exactly as
 choosing its menu row does, on the focused pane's selection or cursor row, with the same `when` check, input card
 and refusals. An action offered only in the background menu runs on the open folder.
+The built-in `newFile` opens the New File dialog for the focused pane's folder.
+`extendLeft` and `extendRight` extend the selection horizontally in Grid view.
 
 In 0.5.0 and later, to take a chord away from an existing built-in binding, add
 `replaces = "<the built-in action bound to that chord>"`. To unbind a built-in chord without
@@ -373,8 +396,9 @@ action = "none"
 replaces = "toggleHidden"
 ```
 
-Settings > Keys lists each live binding under Your Keys, with the plugin's own label. A binding whose chord the
-active preset already uses (unless its `replaces` names the built-in action that holds that chord), that repeats an earlier chord in the file, or that names no built-in or installed plugin action stays
+Settings > Keys lists each live binding under Your Keys, using the plugin's own label for a plugin action
+and `Go to <path>` for a folder shortcut. A binding whose chord the
+active preset already uses (unless its `replaces` names the built-in action that holds that chord), that repeats an earlier chord in the file, or that names an unknown action stays
 unbound. Settings > Keys and stderr each state why in one line. Ctrl+Q and Ctrl+P are reserved. A binding to a
 disabled or removed plugin is dropped from the list and from the keyboard until the plugin is enabled again.
 
@@ -438,11 +462,11 @@ unavailable. Choosing a ready target sends the menu's captured selection.
 A row appears in the file menu, the background menu, or both, while the selection matches `when`. Choosing it sends
 `run` with the action id, the captured selection and the plugin's clamped `settings`. `folder`, the folder the menu was
 opened in, is sent only when the manifest declares the `folder` access. An entry's `glyph` names the row's mark: `hash`
-or one of the file menu's own marks (`app-window archive archive-out check checkmark chevron-right clipboard code
-columns contrast copy copy-x corner-down-right download drive eject eye eye-off file file-plus file-text folder
-folder-open folder-plus globe image images info key lock minus network play plus printer rename scissors server shelf
-sliders sort star symlink tag terminal trash type undo bot x zap cloud-upload laptop smartphone`). It defaults to `code`,
-and any other name draws no mark.
+or one of the file menu's own marks (`app-window archive archive-out bot check checkmark chevron-right clipboard
+clock cloud-upload code columns contrast copy copy-x corner-down-right download drive eject eye eye-off file
+file-exchange file-plus file-text folder folder-open folder-plus globe image images info key laptop lock minus
+network play plus printer rename scissors server shelf sliders smartphone sort star symlink tag terminal trash
+type undo x zap`). It defaults to `code`, and any other name draws no mark.
 This example asks for the expected checksum in Flea's input card, described above.
 
 ```json manifest=examples/plugins/checksums/manifest.json
@@ -629,28 +653,97 @@ transport cap. Keys are MIME types (`image/svg+xml`) or `type/*`
 wildcards (`video/*`), at most 128 ASCII bytes; values are non-empty freedesktop icon names (`org.inkscape.Inkscape`)
 or absolute paths to icon files, at most 1,024 bytes without control characters. Exact MIME matches win over `type/*`
 wildcards, and canonical MIME aliases are matched in both directions after exact raw matches. When several `file-icons` plugins are
-enabled, earlier plugins in the list win on duplicate keys. Thumbnails always take priority over plugin icons, folders
-and symlinks keep Flea's built-in marks, and any unmapped MIME type or missing icon falls back to Flea's default glyph.
+enabled, earlier plugins in the list win on duplicate keys. Thumbnails always take priority over plugin icons. A folder
+uses the `inode/directory` entry when a plugin maps one, after any per-folder custom icon; symlinks keep Flea's built-in
+marks, and any unmapped MIME type or missing icon falls back to Flea's default glyph.
+
+The example below, named Icons, offers eleven Linux icon sets, Omarchy's Papercraft among them, or any installed theme typed as a custom theme, with an
+accent and a dark or light variant. It reads the installed theme's `MimeTypes` folders, its `Places` folder icon and
+the themes its `index.theme` inherits, and answers absolute icon paths, the folder first. An accent the set ships as
+its own folder, such as `Tela-purple-dark` or Papirus's `folder-red`, is used directly. Otherwise the plugin recolors
+the set's SVG icons into `$XDG_CACHE_HOME/flea/file-icons/<set>-<accent>-<variant>/`. A set that is not installed
+answers the generic Icon Naming Spec names shown in the exchange.
 
 ```json manifest=examples/plugins/file-icons/manifest.json
 {
   "schemaVersion": 1,
   "id": "example.file-icons",
-  "name": "File Icons",
-  "version": "1.0.0",
+  "name": "Icons",
+  "version": "1.1.0",
   "author": "Flea contributors",
   "license": "MIT",
-  "description": "Maps MIME types to desktop icon names or icon file paths.",
+  "description": "File and folder icons from icon themes.",
   "kinds": ["file-icons"],
   "fileIcons": {"glyph": "image"},
   "access": [],
   "schema": [
     {
+      "key": "preset",
+      "label": "Icon set",
+      "type": "choice",
+      "options": [
+        {"value": "auto", "label": "Automatic"},
+        {"value": "desktop-apps", "label": "App icons"},
+        {"value": "papercraft", "label": "Papercraft"},
+        {"value": "adwaita", "label": "Adwaita"},
+        {"value": "breeze", "label": "Breeze"},
+        {"value": "colloid", "label": "Colloid"},
+        {"value": "gruvbox-plus", "label": "Gruvbox Plus"},
+        {"value": "kora", "label": "Kora"},
+        {"value": "nordzy", "label": "Nordzy"},
+        {"value": "papirus", "label": "Papirus"},
+        {"value": "tela", "label": "Tela"},
+        {"value": "whitesur", "label": "WhiteSur"},
+        {"value": "yaru", "label": "Yaru"}
+      ],
+      "defaultValue": "auto"
+    },
+    {
+      "key": "color",
+      "label": "Accent",
+      "type": "choice",
+      "options": [
+        {"value": "default", "label": "Default"},
+        {"value": "blue", "label": "Blue", "swatch": "#3584e4"},
+        {"value": "cyan", "label": "Cyan", "swatch": "#00a5c8"},
+        {"value": "teal", "label": "Teal", "swatch": "#2190a4"},
+        {"value": "green", "label": "Green", "swatch": "#3a944a"},
+        {"value": "yellow", "label": "Yellow", "swatch": "#c88800"},
+        {"value": "orange", "label": "Orange", "swatch": "#ed5b00"},
+        {"value": "red", "label": "Red", "swatch": "#e62d42"},
+        {"value": "pink", "label": "Pink", "swatch": "#d56199"},
+        {"value": "purple", "label": "Purple", "swatch": "#9141ac"},
+        {"value": "nord", "label": "Nord", "swatch": "#5e81ac"},
+        {"value": "grey", "label": "Grey", "swatch": "#6f8396"},
+        {"value": "brown", "label": "Brown", "swatch": "#986a44"}
+      ],
+      "defaultValue": "default"
+    },
+    {
+      "key": "variant",
+      "label": "Variant",
+      "type": "choice",
+      "options": [
+        {"value": "auto", "label": "Automatic"},
+        {"value": "dark", "label": "Dark"},
+        {"value": "light", "label": "Light"}
+      ],
+      "defaultValue": "auto"
+    },
+    {
+      "key": "customTheme",
+      "label": "Other theme",
+      "type": "string",
+      "defaultValue": "",
+      "placeholder": "e.g. MoreWaita",
+      "hint": "Overrides Icon set."
+    },
+    {
       "key": "useDesktopApps",
-      "label": "Use default desktop apps",
+      "label": "Prefer app icons",
       "type": "boolean",
       "defaultValue": false,
-      "hint": "Read default application Icon= entries from mimeapps.list."
+      "hint": "Files show their default app's icon."
     }
   ],
   "entryPoints": {"run": "plugin.py"}
@@ -659,7 +752,7 @@ and symlinks keep Flea's built-in marks, and any unmapped MIME type or missing i
 
 ```json exchange=file-icons
 {"op":"file-icons"}
-{"op":"file-icons","icons":{"image/svg+xml":"org.inkscape.Inkscape","application/pdf":"org.gnome.Evince","video/*":"vlc"}}
+{"op":"file-icons","icons":{"inode/directory":"folder","audio/*":"audio-x-generic","font/*":"font-x-generic","image/*":"image-x-generic","text/*":"text-x-generic","video/*":"video-x-generic","text/html":"text-html","application/pdf":"application-pdf","application/x-executable":"application-x-executable","application/x-shellscript":"text-x-script","application/zip":"package-x-generic","application/x-tar":"package-x-generic","application/gzip":"package-x-generic","application/x-7z-compressed":"package-x-generic","application/vnd.oasis.opendocument.text":"x-office-document","application/vnd.oasis.opendocument.spreadsheet":"x-office-spreadsheet","application/vnd.oasis.opendocument.presentation":"x-office-presentation","text/calendar":"x-office-calendar","text/vcard":"x-office-address-book"}}
 ```
 
 ### Run an action from outside
@@ -737,12 +830,24 @@ not queued: it is refused at once with `plugins.error.busy`. One process is reus
 is disabled or removed, a settings change is delivered to an already running process, or it fails. A settings
 change can also start a process as described above. Stay running between requests: a process that exits on its
 own is a failure.
-A request has a 30-second deadline.
-Each message is limited to 65,536 bytes, a selection to 512 paths and a result to 256 rows.
+
+A request must receive a complete answer within 30 seconds. For `copy`, `move`, `delete`, `send` and `run`,
+each valid `progress` line restarts that 30-second window. The whole operation still has a one-hour limit
+(`transferTimeoutSeconds`). While a large file is in flight, flush a progress line every few seconds.
+You can repeat the last completed count. Partial lines do not extend the deadline.
+Never write another line for a request after its final answer, because Flea would read a late heartbeat
+after `done` or `error` as part of the next reply.
+
+Requests and replies are limited to 65,536 bytes before the newline, except for `list` replies.
+A place may return up to 10,000 entries in one `list` reply of up to 4 MiB (`maxListMessageBytes`).
+To bound parser memory, large listings may contain at most 131,072 opening braces, opening brackets
+and commas combined outside JSON strings (`maxListNodes`). Return an `error` if the complete listing
+will not fit. A selection holds at most 512 paths. `targets` and `section` replies hold at most 256 rows.
 An answer's `op`, `message` and `png`, and each field a kind's rows need, are at most 4,096 bytes with no NUL.
 A previewer's `text` fails only over the message limit and is shown as the previewer section describes. Row identities (`id`, or `name` for entries) are
 nonempty and unique within one answer. Progress `done` and `total` are whole numbers with `done` at most `total`.
-Progress is limited to 128 messages and 1,048,576 aggregate bytes per request.
+Progress is limited to 8,192 messages and 32 MiB of JSON bytes per request, excluding newlines.
+Flea streams each update and keeps only the latest one in the final reply.
 
 A timeout, an early exit, a malformed or unexpected answer, or an answer over these bounds is a failure.
 Flea stops the process, marks the plugin failed with `plugins.invalid.start`, and its contribution rows disappear.
@@ -826,13 +931,13 @@ flea plugin update example.hello
 ```
 
 Update works only for a plugin added from Git.
-It executes `git pull --ff-only --quiet` in the installed repository.
-Do not edit the installed checkout if you want straightforward fast-forward updates.
-Clone and pull have a 120-second deadline.
-Before pulling, inspecting `.git/config` through Git has a separate ten-second deadline.
+Flea stops the running plugin and fetches quietly into the installed repository.
+When upstream advances, Flea validates the fetched manifest and payload and checks that the plugin ID is unchanged.
+It then runs an in-place fast-forward merge. Git preserves local files and refuses changes that would overwrite them.
+Clone, fetch and merge have a 120-second deadline per command.
+Inspecting `.git/config` through Git has a separate ten-second deadline.
 A Git error or timeout selects `plugins.error.git`. Git's own output is discarded, and the detail names the source or
-origin URL. Run the same `git` command yourself to see the cause.
-Update is an in-place pull. It does not use add's staging-and-rename path or repeat its full tree-size check.
+origin URL.
 
 Flea accepts only a plain `.git` directory with no `commondir` and a small regular config of at most 64 KiB.
 The config may hold the ordinary clone keys: repository format, file mode, bare state, reflog setting,
@@ -860,11 +965,16 @@ GPUI asks for confirmation before Remove; the CLI removes immediately.
 
 ### Built-ins and restarts
 
-Shelf, LocalSend, Tailscale, Dropbox and AirDrop ship inside Flea and update with the package.
+Shelf, LocalSend, Tailscale, Dropbox, AirDrop and Flux ship inside Flea and update with the package.
 Their reserved ids start with `flea.`. Their switches appear in Settings > Plugins.
 They cannot be removed or updated with the plugin verbs.
-Shelf and AirDrop are off by default; LocalSend, Tailscale and Dropbox are on by default and depend on their installed applications or accounts.
+Shelf and AirDrop are off by default; LocalSend, Tailscale, Dropbox and Flux are on by default and depend on their installed applications or accounts.
 Shelf uses the `shelf.enabled` setting rather than a separate `plugins` switch.
+
+Flea bundles Icons and nine cloud drive providers. They start disabled and update with Flea.
+Turn them on in Settings > Plugins. A user-installed copy with the same id takes precedence until removed.
+The built-in Dropbox uses your local `~/Dropbox` folder. For rclone access, install the
+[Dropbox example](examples/plugins/dropbox) separately using **+ Add Plugin**.
 
 Enable restarts the supervised session and checks readiness when no validation failure prevents it.
 Updating an enabled Git plugin stops the old session before rereading and checking the new one.
@@ -962,7 +1072,7 @@ The table gives its full English catalog key and the repair.
 | `plugins.invalid.run` | Use a relative path with no NUL or `..` component for `run` and `mark`. |
 | `plugins.invalid.field` | Correct the setting definition or duplicate key using the schema rules above. |
 | `plugins.invalid.long` | Shorten the named text field to its character limit. |
-| `plugins.invalid.start` | Startup or a request failed. Read hello and flush a complete ready line within five seconds, answer every request within 30 seconds inside the protocol bounds, and keep running between requests. `detail` names the cause. Disable and enable to clear it. |
+| `plugins.invalid.start` | Startup or a request failed. Read hello and flush a complete ready line within five seconds, send a final answer or eligible progress within 30 seconds of the request and each progress line, and keep running between requests. `detail` names the cause. Disable and enable to clear it. |
 | `plugins.invalid.exec` | Supply an executable regular file inside the plugin, with a usable interpreter and dependencies. |
 | `plugins.invalid.manifest` | Repair the installed folder's readable, regular UTF-8 `manifest.json` within 64 KiB. |
 | `plugins.invalid.duplicate` | Remove or rename the extra manually installed folder claiming the same id. |

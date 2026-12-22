@@ -1,7 +1,11 @@
-//! AirDrop through the Omdrop the user installed (https://github.com/netmojo-systems/omdrop-plugin, MIT), when owly is absent.
-//! Omdrop keeps its own radio, receiver and download folder, so Flea only reads its status, turns it on or off, lists and sends.
-use super::airdrop::{browse_name_is_phone, Adapter, Peer, Readiness, Verdict, DOCTOR_TIMEOUT_SECS};
+//! AirDrop through Omdrop (https://github.com/netmojo-systems/omdrop-plugin, MIT) when Broadcom native AWDL hardware is present,
+//! falling back to Flea's bundled `flea-airdrop` otherwise.
+use super::airdrop::{Adapter, Peer, Readiness, Verdict, DOCTOR_TIMEOUT_SECS};
+use super::airdrop_browse::browse_name_is_phone;
+use crate::bytename::ExactText as _;
 use crate::jsondoc::{self, Json};
+use std::ffi::OsStr;
+use std::path::Path;
 
 pub const PROGRAM: &str = "omdrop";
 // What the adapter fact names, since Omdrop reports no card of its own.
@@ -11,10 +15,10 @@ const CANCELLED: &str = "Cancelled.";
 // Omdrop's own stderr line for a refused Ask, the only refusal it words.
 const DECLINED: &str = "They declined it.";
 
-// Which AirDrop stack runs: owly when it is on PATH, else Omdrop.
+// Which AirDrop stack runs: Omdrop when native AWDL hardware and omdrop are present, else bundled flea-airdrop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stack {
-    Owly,
+    Flea,
     Omdrop,
 }
 
@@ -24,20 +28,57 @@ pub struct Tool {
     pub path: String,
 }
 
-// owly first, as Flea shipped it; Omdrop only when owly is not installed. Both empty is no AirDrop at all.
-pub fn pick(owly: &str, omdrop: &str) -> Option<Tool> {
-    match (owly, omdrop) {
-        ("", "") => None,
-        ("", path) => Some(Tool { stack: Stack::Omdrop, path: path.into() }),
-        (path, _) => Some(Tool { stack: Stack::Owly, path: path.into() }),
+// Broadcom native AWDL is present when brcmfmac exposes an enabled AWDL parameter or a non-TUN awdl0 netdev.
+pub fn has_native_awdl_at(root: &Path) -> bool {
+    let brcm = root.join("sys/module/brcmfmac/parameters");
+    let awdl = brcm.join("awdl");
+    if let Ok(value) = std::fs::read_to_string(&awdl) {
+        return value.trim() != "0";
     }
+    if awdl.exists() || brcm.join("awdl_create_flags").exists() {
+        return true;
+    }
+    let iface = root.join("sys/class/net/awdl0");
+    iface.exists() && !iface.join("tun_flags").exists()
 }
 
-// The tool on a PATH value, as the backend and the Settings page find it without facts.
-pub fn find(path: &std::ffi::OsStr) -> Option<Tool> {
-    let owly = super::airdrop::find(path, super::airdrop::PROGRAM).unwrap_or_default();
-    let omdrop = super::airdrop::find(path, PROGRAM).unwrap_or_default();
-    pick(&owly, &omdrop)
+pub fn has_native_awdl() -> bool {
+    has_native_awdl_at(Path::new("/"))
+}
+
+// Omdrop wins when native AWDL hardware is present and omdrop is installed; otherwise fall back to bundled flea-airdrop.
+pub fn pick(flea_airdrop: &str, omdrop: &str, native_awdl: bool) -> Option<Tool> {
+    if native_awdl && !omdrop.is_empty() {
+        return Some(Tool {
+            stack: Stack::Omdrop,
+            path: omdrop.into(),
+        });
+    }
+    if !flea_airdrop.is_empty() {
+        return Some(Tool {
+            stack: Stack::Flea,
+            path: flea_airdrop.into(),
+        });
+    }
+    if !omdrop.is_empty() {
+        return Some(Tool {
+            stack: Stack::Omdrop,
+            path: omdrop.into(),
+        });
+    }
+    None
+}
+
+pub fn find_program(path: Option<&OsStr>) -> Option<String> {
+    crate::runtime_program::find_in(OsStr::new(PROGRAM), path)
+        .map(|found| found.exact_text().into_owned())
+}
+
+// Resolve the active AirDrop tool without backend facts, honoring native AWDL detection first.
+pub fn discover() -> Option<Tool> {
+    let omdrop = find_program(std::env::var_os("PATH").as_deref()).unwrap_or_default();
+    let flea = super::airdrop::discover().unwrap_or_default();
+    pick(&flea, &omdrop, has_native_awdl())
 }
 
 // What one `omdrop status --json` says: whether sends can work, the radio, the receiver, and how it receives.
@@ -121,9 +162,19 @@ fn own_session(mut argv: Vec<String>) -> Vec<String> {
     argv
 }
 
-// Omdrop's own default window, ten minutes, the same Everyone for 10 Minutes owly's radio holds; it fetches the identity.
+// Omdrop's own default window, ten minutes, preserving saved visibility when audience is None.
 pub fn on_argv(omdrop: &str) -> Vec<String> {
-    own_session(vec![omdrop.into(), "on".into()])
+    on_audience_argv(omdrop, None)
+}
+
+pub fn on_audience_argv(omdrop: &str, audience: Option<&str>) -> Vec<String> {
+    let mut argv = vec![omdrop.to_string(), "on".into()];
+    match audience {
+        Some("everyone") => argv.push("-e".into()),
+        Some("contacts") => argv.push("-c".into()),
+        _ => {}
+    }
+    own_session(argv)
 }
 
 // Only Receiving set to Off asks this; a closing window leaves Omdrop as the user set it.
@@ -137,11 +188,11 @@ pub fn peers_argv(omdrop: &str) -> Vec<String> {
 }
 
 // The device is its address on --to=, so two devices with one name stay apart; files go after "--".
-// A send turns Omdrop on first when it is off, which fetches the identity.
+// Backend sends spawn in their own session via pre_exec(setsid), so no setsid wrapper is needed here.
 pub fn send_argv(omdrop: &str, peer: &str, paths: &[String]) -> Vec<String> {
     let mut argv = vec![omdrop.to_string(), "send".into(), format!("--to={peer}"), "--".into()];
     argv.extend(paths.iter().cloned());
-    own_session(argv)
+    argv
 }
 
 // Save received files to, chosen on the page, is Omdrop's own folder setting.

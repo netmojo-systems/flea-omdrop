@@ -1,8 +1,7 @@
 use super::{protocol, session::Config, stop::Stop};
-use crate::forkjail::POLLIN;
 use crate::jsondoc::Json;
 use crate::ui_logic_plugin_settings::wire::compact;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -34,8 +33,7 @@ unsafe extern "C" {
 pub(super) struct Process {
     child: Child,
     input: ChildStdin,
-    output: ChildStdout,
-    bytes: Vec<u8>,
+    output: BufReader<ChildStdout>,
 }
 
 fn nonblocking(fd: RawFd) -> Result<(), String> {
@@ -73,7 +71,38 @@ fn limit_address_space() -> io::Result<()> {
 
 impl Process {
     pub(super) fn start(config: &Config, stop: &Stop) -> Result<Self, String> {
+        // Keep the checkout stable until the worker acknowledges hello or startup fails.
+        let _checkout = config.startup_lock.as_ref().map(|lock| lock()).transpose()?;
+        let mut child = Self::spawn(config, stop)?;
         let deadline = Instant::now() + config.ready_timeout;
+        let input = child.stdin.take().ok_or("missing plugin stdin")?;
+        let output = child.stdout.take().ok_or("missing plugin stdout")?;
+        let mut process = Self {
+            child,
+            input,
+            output: BufReader::new(output),
+        };
+        nonblocking(process.input.as_raw_fd())?;
+        nonblocking(process.output.get_ref().as_raw_fd())?;
+        let hello = |error: String| {
+            if error == TIMED_OUT {
+                protocol::HELLO_TIMEOUT.to_string()
+            } else {
+                error
+            }
+        };
+        process
+            .write(&config.hello, deadline, stop)
+            .map_err(hello)?;
+        let (ready, _) = process.read("ready", deadline, stop).map_err(hello)?;
+        protocol::ready(&ready)?;
+        Ok(process)
+    }
+
+    fn spawn(config: &Config, stop: &Stop) -> Result<Child, String> {
+        if stop.is_set() {
+            return Err("plugin stopped".into());
+        }
         let path = config.entry()?;
         let parent = std::process::id() as i32;
         let mut command = Command::new(path);
@@ -102,29 +131,7 @@ impl Process {
                 Ok(())
             });
         }
-        let mut child = command.spawn().map_err(|e| e.to_string())?;
-        let input = child.stdin.take().ok_or("missing plugin stdin")?;
-        let output = child.stdout.take().ok_or("missing plugin stdout")?;
-        let mut process = Self {
-            child,
-            input,
-            output,
-            bytes: Vec::new(),
-        };
-        nonblocking(process.input.as_raw_fd())?;
-        nonblocking(process.output.as_raw_fd())?;
-        let hello = |error: String| {
-            if error == TIMED_OUT {
-                protocol::HELLO_TIMEOUT.to_string()
-            } else {
-                error
-            }
-        };
-        process
-            .write(&config.hello, deadline, stop)
-            .map_err(hello)?;
-        protocol::ready(&process.read(deadline, stop).map_err(hello)?)?;
-        Ok(process)
+        command.spawn().map_err(|e| e.to_string())
     }
 
     // Observes the exit without reaping, so the group id stays ours until Drop signals it.
@@ -161,29 +168,6 @@ impl Process {
             }
         }
         Ok(())
-    }
-
-    pub(super) fn read(&mut self, deadline: Instant, stop: &Stop) -> Result<Json, String> {
-        loop {
-            check(deadline, stop)?;
-            if let Some(end) = self.bytes.iter().position(|b| *b == b'\n') {
-                let line: Vec<_> = self.bytes.drain(..=end).collect();
-                return protocol::parse(&line[..line.len() - 1]);
-            }
-            if self.bytes.len() > protocol::MAX_MESSAGE {
-                return Err("plugin message exceeds 64 KiB".into());
-            }
-            let mut buffer = [0; 4096];
-            match self.output.read(&mut buffer) {
-                Ok(0) => return Err("plugin closed stdout".into()),
-                Ok(n) => self.bytes.extend_from_slice(&buffer[..n]),
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    stop.wait(self.output.as_raw_fd(), POLLIN, deadline)
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
     }
 }
 
@@ -227,15 +211,19 @@ impl Drop for Process {
         let _ = self.input.write_all(b"{\"op\":\"cancel\"}\n");
         // The leader is never reaped before this point, so its group id cannot be reused yet.
         if let Ok(leader) = i32::try_from(self.child.id())
-            && leader > 1 {
-                unsafe {
-                    kill(-leader, SIGKILL);
-                }
+            && leader > 1
+        {
+            unsafe {
+                kill(-leader, SIGKILL);
             }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
+
+#[path = "framing.rs"]
+mod framing;
 
 #[cfg(test)]
 #[path = "process_tests.rs"]

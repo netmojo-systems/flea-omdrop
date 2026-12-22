@@ -5,6 +5,7 @@ use crate::jsondoc::{self, Json};
 pub const DEFAULTS: &str = r#"{
   "view": "list",
   "pickerView": "list",
+  "pickerModifiedTime": false,
   "density": "compact",
   "columns": ["name", "size", "date"],
   "columnsLimit": 3,
@@ -33,6 +34,7 @@ pub const DEFAULTS: &str = r#"{
   "openMode": "double",
   "clickRename": true,
   "openFoldersWhileDragging": false,
+  "scrollKeepsCursor": false,
   "keyHints": false,
   "startIn": "home",
   "startFolder": "",
@@ -61,17 +63,19 @@ pub const DEFAULTS: &str = r#"{
   "previewFacts": "compact",
   "keys": "default",
   "display": { "textSize": { "mode": "system" }, "hyprlandIcons": false, "animations": true, "iconPack": "", "customIcons": false },
-  "menu": { "hidden": ["delete", "openTerminal", "placeMenu", "runScript",
+  "menu": { "hidden": ["delete", "openTerminal", "runScript",
             "moveto", "copyto", "copyAs", "pasteAs",
             "invertSelection", "extThumbs", "run", "openAsText", "openAgent",
             "toggleHidden", "toggleLangMarks"] },
   "updates": { "autoCheck": true, "channel": "stable", "channelSetByUser": false },
   "plugins": {},
-  "menuVersion": 1,
+  "menuVersion": 2,
   "stateVersion": 4
 }"#;
 
-// The list row's optional columns in the order ui/js/Columns.js lays them out; name is never optional.
+// The optional columns 0.1.3's view.json could hide, in the order ui/js/Columns.js lays them out; name is never optional.
+// Only uistate::from_view_json reads this, and it shows every key the old file did not hide. "created" came later, so it
+// stays out: adding it would switch the Created column on for each migrated user. SCHEMA's "columns" rule accepts all six.
 pub const OPTIONAL_COLUMNS: [&str; 4] = ["mode", "size", "date", "kind"];
 
 // Omarchy's own textSizeStops, so an override can never land on a size the OEM panel could not produce.
@@ -117,17 +121,17 @@ pub enum Rule {
 pub const STATE_VERSION: &str = "stateVersion";
 pub const MENU_VERSION: &str = "menuVersion";
 
-pub const COLUMN_KEYS: &[&str] = &["name", "mode", "size", "date", "kind"];
+pub const COLUMN_KEYS: &[&str] = &["name", "mode", "size", "date", "created", "kind"];
 
-// ListColumns040: the four resizable list columns and the rails a drag clamps to, the same pair ui/js/Columns.js MIN_LIST_WIDTH and MAX_LIST_WIDTH name.
-pub const COLUMN_WIDTH_KEYS: [&str; 4] = ["mode", "size", "date", "kind"];
+// ListColumns040: the five resizable list columns and the rails a drag clamps to, the same pair ui/js/Columns.js MIN_LIST_WIDTH and MAX_LIST_WIDTH name.
+pub const COLUMN_WIDTH_KEYS: [&str; 5] = ["mode", "size", "date", "created", "kind"];
 pub const COLUMN_WIDTH_MIN: f64 = 48.0;
 pub const COLUMN_WIDTH_MAX: f64 = 480.0;
 
 pub const SORT: &[(&str, Rule)] = &[("key", Rule::Word(&SORT_KEYS)), ("reverse", Rule::Bool)];
 
 // A folder's own sort in sort's own shape; the map holds the 500 most recent folders, oldest first.
-pub const SORT_KEYS: [&str; 4] = ["name", "size", "date", "kind"];
+pub const SORT_KEYS: [&str; 5] = ["name", "size", "date", "created", "kind"];
 // Tabs040 callout 2: at most one entry per tab ui/js/Tabs.js MAX allows, in tab order.
 pub const MAX_LAST_TABS: usize = 9;
 pub const MAX_FOLDER_SORTS: usize = 500;
@@ -222,6 +226,7 @@ pub const SCHEMA: &[(&str, Rule)] = &[
     // The file chooser's own last-used view, separate from the main window's: a grid
     // picker must not flip the browser, and a list browser must not flip the picker.
     ("pickerView", Rule::Word(&["list", "grid"])),
+    ("pickerModifiedTime", Rule::Bool),
     (
         "density",
         Rule::Word(&["tight", "compact", "normal", "comfortable"]),
@@ -257,6 +262,8 @@ pub const SCHEMA: &[(&str, Rule)] = &[
     ("openMode", Rule::Word(&["double", "single"])),
     ("clickRename", Rule::Bool),
     ("openFoldersWhileDragging", Rule::Bool),
+    // A wheel, touchpad or scrollbar scroll moves only the viewport and leaves the cursor on its row; off until chosen.
+    ("scrollKeepsCursor", Rule::Bool),
     // The Menus section's "Show keyboard hints" row: every menu's key column and the empty
     // directory's own tip, off until it is switched on.
     ("keyHints", Rule::Bool),

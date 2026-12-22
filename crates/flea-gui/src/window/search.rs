@@ -9,11 +9,11 @@ use flea::ui_logic_file_search::{Kind, Scope};
 use gpui::{ClipboardItem, Context, KeyDownEvent, Window};
 
 #[path = "search_empty.rs"]
-mod empty;
+pub(crate) mod empty;
 #[path = "search_header.rs"]
 mod header;
 #[path = "search_keys.rs"]
-mod keys;
+pub(crate) mod keys;
 #[path = "search_observe.rs"]
 mod observe;
 pub(crate) use observe::{Draw, QueryReader};
@@ -51,7 +51,7 @@ mod tests;
 #[path = "search_contents.rs"]
 mod contents;
 #[path = "search_host.rs"]
-pub(super) mod host;
+pub(crate) mod host;
 #[path = "search_keep.rs"]
 mod keep;
 #[path = "search_lines.rs"]
@@ -87,6 +87,8 @@ impl Shell {
                 hidden: host.nav.folders.borrow().hidden,
                 count: first_search_count(host, self.view),
                 listing: host.pane.held.listing,
+                drawn_start: host.pane.held.start,
+                drawn_count: host.pane.held.rows.len(),
                 sizes: 0,
                 cursor_name: cursor.as_deref(),
                 recent: None,
@@ -96,6 +98,7 @@ impl Shell {
             effects: Vec::new(),
             session: None,
         };
+        let previous_mode = host.search.owner.session.mode;
         let was = (host.search.owner.active(), host.search.owner.session.kind);
         change(&mut host.search.owner, &mut pending);
         if let Some(session) = pending.session {
@@ -170,6 +173,9 @@ impl Shell {
                 next = Some(view);
             }
         }
+        if host.search.owner.session.mode != previous_mode {
+            self.user_keys.goto.cancel_side(side);
+        }
         if let Some(next) = next.filter(|next| *next != self.view || *next == View::Grid) {
             self.set_view(next, window, cx);
         }
@@ -224,6 +230,7 @@ impl Shell {
             if host.pane.busy() {
                 return true;
             }
+            host.cancel_pending_input();
             // Each fresh open starts here; Home and wider scopes belong to the current search.
             host.search.owner.session.scope = Scope::Folder;
             // Every view keeps itself: Columns per HIG cols4-hero-search, Grid's tiles per v0.3.12 GridArea.
@@ -290,10 +297,11 @@ impl Shell {
             host.search.enter_after = Some(owner.session.stamps.r#gen);
             return;
         }
-        if host.pane.held.row(host.pane.cursor).is_none() {
-            return;
+        if host.pane.held.row(host.pane.cursor).is_some()
+            || host.input.scroll_cursor == crate::input::ScrollCursor::Keep
+        {
+            self.key(event, window, cx);
         }
-        self.key(event, window, cx);
     }
 
     pub(crate) fn search_leave(

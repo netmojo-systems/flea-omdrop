@@ -1,4 +1,4 @@
-use crate::backend::listing::Listing;
+use crate::backend::listing::{GioMeta, Listing};
 use crate::backend::statx;
 use crate::oflags::O_DIRECTORY;
 use std::ffi::{c_char, CStr, CString};
@@ -34,6 +34,7 @@ type NameBuffer = [u8; NAME_BUF_BYTES];
 struct StatDirectory<'a> {
     base: &'a Path,
     dir: OnceLock<Option<File>>,
+    defer_links: bool,
 }
 
 impl<'a> StatDirectory<'a> {
@@ -41,6 +42,7 @@ impl<'a> StatDirectory<'a> {
         Self {
             base,
             dir: OnceLock::new(),
+            defer_links: false,
         }
     }
 
@@ -106,7 +108,8 @@ fn stat_range_at(
     count: usize,
     slow_ms: f64,
 ) -> (Vec<Meta>, f64) {
-    let dir = StatDirectory::new(base);
+    let mut dir = StatDirectory::new(base);
+    dir.defer_links = l.search_links;
     stat_range_with(base, l, start, count, slow_ms, |name, buf| {
         meta_one(&dir, name, buf)
     })
@@ -164,7 +167,8 @@ fn cached_or(
 ) -> Meta {
     let name = l.name(i);
     if let Some(g) = l.gio_for(i) {
-        let target_is_dir = linked_dir(base, name, l.spans.get(i).is_some_and(|s| s.is_symlink()));
+        let target_is_dir = !l.search_links
+            && linked_dir(base, name, l.spans.get(i).is_some_and(|s| s.is_symlink()));
         return Meta {
             ino: None,
             birth: None,
@@ -230,9 +234,9 @@ fn meta_one(dir: &StatDirectory<'_>, name: &str, buf: &mut NameBuffer) -> Meta {
     dir.with_entry(name, buf, |fd, name| {
         let m = statx::statx_at(fd, name, statx::STATX_ROW)?.facts();
         let is_link = m.is_symlink();
-        // corner: only a symlink pays a second stat, and only so its icon can be a folder; see AGENTS.md "Icons in the row".
-        let target_is_dir = is_link && statx::target_is_dir_at(fd, name);
-        // corner: only a symlink pays the readlink, on the same row that already pays the second stat.
+        // Search defers target stats to its bounded window probes.
+        let target_is_dir = is_link && !dir.defer_links && statx::target_is_dir_at(fd, name);
+        // Link text belongs to the row even when the target stat is deferred.
         let target = if is_link {
             link_text_at(fd, name)
         } else {
@@ -272,76 +276,11 @@ pub(crate) fn lost_window(l: &Listing, start: usize, count: usize) -> Vec<Meta> 
     (start.min(end)..end).map(|_| zeroes()).collect()
 }
 
-// One window row's cached gio facts, owned so a remote worker answers from the store with no arena clone.
-pub struct WindowRow {
-    pub name: String,
-    pub cached: Option<CachedRow>,
-}
-// The store's answer for one row, owned with it: size, mtime and mode ride along, the link target too.
-pub struct CachedRow {
-    pub size: u64,
-    pub mtime: i64,
-    pub mode: u32,
-    pub target: String,
-    pub is_symlink: bool,
-    pub base_dev: u64,
-}
-// The window's own rows and nothing else: a remote worker stats these with no listing clone.
-pub fn window_rows(l: &Listing, start: usize, count: usize) -> Vec<WindowRow> {
-    let end = start.saturating_add(count).min(l.len());
-    let start = start.min(end);
-    (start..end)
-        .map(|i| WindowRow {
-            name: l.name(i).to_string(),
-            cached: l.gio_for(i).map(|g| CachedRow {
-                size: g.size,
-                mtime: g.mtime,
-                mode: g.mode,
-                target: l.gio_target(g.name_off).to_string(),
-                is_symlink: l.spans.get(i).is_some_and(|s| s.is_symlink()),
-                base_dev: l.base_dev,
-            }),
-        })
-        .collect()
-}
-// Stats only the rows handed over, serial then threaded past SLOW_PASS_MS, so many slow stats overlap while one hung stat still holds the window to the call's deadline.
-pub fn stat_window_rows(base: &Path, rows: &[WindowRow], threaded: bool) -> (Vec<Meta>, f64) {
-    let dir = StatDirectory::new(base);
-    stat_window_rows_with(rows, SLOW_PASS_MS, threaded, |row, buf| {
-        window_meta_one(&dir, row, buf)
-    })
-}
-// slow_ms and the serial gate ride along, so vfat and exfat stay serial; tests pass 0 or infinity.
-fn stat_window_rows_with(
-    rows: &[WindowRow],
-    slow_ms: f64,
-    threaded: bool,
-    stat: impl Fn(&WindowRow, &mut NameBuffer) -> Meta + Sync,
-) -> (Vec<Meta>, f64) {
-    stat_pass(
-        0,
-        rows.len(),
-        slow_ms,
-        || threaded,
-        |i, buf| stat(&rows[i], buf),
-    )
-}
-// One row's answer: a cached row from its snapshot, any other by stat, a cached symlink paying one follow-stat.
-fn window_meta_one(dir: &StatDirectory<'_>, row: &WindowRow, buf: &mut NameBuffer) -> Meta {
-    match &row.cached {
-        Some(g) => Meta {
-            ino: None,
-            birth: None,
-            size: g.size,
-            mtime: g.mtime,
-            mode: g.mode,
-            target_is_dir: linked_dir(dir.base, &row.name, g.is_symlink),
-            target: g.target.clone(),
-            dev: g.base_dev,
-        },
-        None => meta_one(dir, &row.name, buf),
-    }
-}
+#[path = "meta_window.rs"]
+mod window;
+pub use window::{stat_window_rows, window_rows, CachedRow};
+#[cfg(test)]
+use window::{stat_window_rows_with, WindowRow};
 
 // What a sort by size or date reads for every row: the same lstat stat_range makes, without the
 // symlink's second stat, because an order needs no icon.
@@ -365,35 +304,46 @@ fn stat_all_with(
     l: &Listing,
     stat: impl Fn(&str, &mut NameBuffer) -> Stat + Sync,
 ) -> (Vec<Stat>, f64) {
+    let cached = |g: &GioMeta| Stat {
+        size: g.size,
+        mtime: g.mtime,
+    };
+    read_all(l, Stat { size: 0, mtime: 0 }, cached, stat)
+}
+
+// One value per row in listing order: a gio row answers from `cached`, every other row from `read`.
+fn read_all<T: Clone + Send>(
+    l: &Listing,
+    empty: T,
+    cached: impl Fn(&GioMeta) -> T,
+    read: impl Fn(&str, &mut NameBuffer) -> T + Sync,
+) -> (Vec<T>, f64) {
     let t = Instant::now();
     let n = l.len();
     if !l.gio_meta.is_empty() {
         let mut buf = [0; NAME_BUF_BYTES];
-        let out: Vec<Stat> = (0..n)
+        let out: Vec<T> = (0..n)
             .map(|i| match l.gio_for(i) {
-                Some(g) => Stat {
-                    size: g.size,
-                    mtime: g.mtime,
-                },
-                None => stat(l.name(i), &mut buf),
+                Some(g) => cached(g),
+                None => read(l.name(i), &mut buf),
             })
             .collect();
         return (out, t.elapsed().as_secs_f64() * 1000.0);
     }
-    let mut out = vec![Stat { size: 0, mtime: 0 }; n];
+    let mut out = vec![empty; n];
     let workers = std::thread::available_parallelism()
         .map(|w| w.get())
         .unwrap_or(1);
     // Ceiling division, so every row lands in exactly one chunk; max(1) keeps chunks_mut off zero.
     let per_worker = n.div_ceil(workers).max(1);
-    let stat_ref = &stat;
+    let read_ref = &read;
     std::thread::scope(|s| {
         for (k, slots) in out.chunks_mut(per_worker).enumerate() {
             let first = k * per_worker;
             s.spawn(move || {
                 let mut buf = [0; NAME_BUF_BYTES];
                 for (j, slot) in slots.iter_mut().enumerate() {
-                    *slot = stat_ref(l.name(first + j), &mut buf);
+                    *slot = read_ref(l.name(first + j), &mut buf);
                 }
             });
         }
@@ -409,6 +359,26 @@ fn stat_one(dir: &StatDirectory<'_>, name: &str, buf: &mut NameBuffer) -> Stat {
         })
         .unwrap_or_default();
     Stat { size, mtime }
+}
+
+// The birth-time pass for btime sorts: never follows links, automounts, or fakes from ctime/mtime.
+pub fn stat_all_btime(base: &Path, l: &Listing) -> (Vec<Option<(i64, u32)>>, f64) {
+    let dir = StatDirectory::new(base);
+    // The gio store carries no creation time, so a cached row stays unavailable without a stat.
+    read_all(
+        l,
+        None,
+        |_| None,
+        |name, buf| stat_btime_one(&dir, name, buf),
+    )
+}
+
+// The same sync mode as stat_one and the row's own `b`, so a network listing orders by the times it shows.
+fn stat_btime_one(dir: &StatDirectory<'_>, name: &str, buf: &mut NameBuffer) -> Option<(i64, u32)> {
+    dir.with_entry(name, buf, |fd, name| {
+        statx::statx_at(fd, name, statx::STATX_BTIME)
+            .and_then(|out| super::birthtime::decode(&out.0))
+    })
 }
 
 #[cfg(test)]

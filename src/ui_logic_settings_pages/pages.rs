@@ -172,29 +172,12 @@ pub fn rows(
     }
 }
 
-// ViewState.menuHidden: the stored ids or the shipped list, the shelf counted off unless shelf.enabled is true.
+// Menu edits preserve the saved hidden IDs outside the switch they change.
 pub fn hidden(data: &Json) -> Vec<String> {
-    let mut ids: Vec<String> = match at(data, &["menu", "hidden"]).and_then(Json::as_array) {
-        Some(list) => list
-            .iter()
-            .filter_map(Json::as_str)
-            .map(str::to_owned)
-            .collect(),
-        None => super::menus::SHIPPED_HIDDEN
-            .iter()
-            .map(|id| (*id).to_owned())
-            .collect(),
-    };
-    ids.retain(|id| id != "shelf");
-    if !shelf_enabled(data) {
-        ids.push("shelf".to_owned());
+    match at(data, &["menu", "hidden"]).and_then(Json::as_array) {
+        Some(list) => list.iter().filter_map(Json::as_str).map(str::to_owned).collect(),
+        None => super::menus::SHIPPED_HIDDEN.iter().map(|id| (*id).to_owned()).collect(),
     }
-    ids
-}
-
-// ViewState.shelfEnabled is === true, so an absent or malformed switch is off.
-pub fn shelf_enabled(data: &Json) -> bool {
-    at(data, &["shelf", "enabled"]).and_then(Json::as_bool) == Some(true)
 }
 
 // The stored columns, or the shipped three when none are stored.
@@ -216,6 +199,7 @@ pub fn column_label(key: &str) -> Text {
         "mode" => Text::Key("settings.column.mode"),
         "size" => Text::Key("settings.column.size"),
         "date" => Text::Key("settings.column.date"),
+        "created" => Text::Key("settings.column.created"),
         "kind" => Text::Key("settings.column.kind"),
         other => {
             let mut chars = other.chars();
@@ -235,7 +219,7 @@ pub fn column_rows(data: &Json) -> Vec<Row> {
             ..Row::new(Kind::Lock, column_label("name"))
         },
     ];
-    for id in ["mode", "size", "date", "kind"] {
+    for id in ["mode", "size", "date", "created", "kind"] {
         out.push(Row {
             id: format!("column:{id}"),
             on: shown.iter().any(|c| c == id),

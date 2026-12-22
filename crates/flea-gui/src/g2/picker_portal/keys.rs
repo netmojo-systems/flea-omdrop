@@ -17,6 +17,7 @@ impl Picker {
                 let rows = self.browse.listing.read(cx).list_visible_rows() as isize;
                 self.shown_step(if action == "pageDown" { rows } else { -rows }, false, cx);
             }
+            "sortNext" | "sortReverse" if !self.sort_available() => {}
             "sortNext" => {
                 let order = current();
                 let next = sort::picker_next_order(&sort::PickerOrder {
@@ -132,12 +133,16 @@ impl Picker {
             Default::default(),
         );
         let action = match dispatch {
+            Dispatch::Action("newFolder") => {
+                self.open_new_folder(window, cx);
+                return true;
+            }
             Dispatch::Action(action) => action,
             Dispatch::Armed => return true,
             _ => "",
         };
-        // Parent is a listing chord (ui/js/Keymap.js:19, :78); the name field keeps Ctrl+Up and Alt+Up.
-        if text_focus && action == "parent" {
+        // The name field keeps its own navigation chords.
+        if text_focus && matches!(action, "parent" | "goHome") {
             return false;
         }
         // Shift+Up/Down extends a range only where one is permitted; elsewhere it moves the cursor as plain Up/Down.
@@ -152,11 +157,20 @@ impl Picker {
         );
         if self.browse.listing.read(cx).view_mode() == "grid"
             && !text_focus
-            && action != "historyBack"
+            && !matches!(action, "historyBack" | "historyForward")
             && !(chord.control || chord.alt || chord.platform || chord.shift)
             && matches!(key, "left" | "right" | "h" | "l")
         {
             return self.grid_key(action, key, false, cx);
+        }
+        if self.search_action(action, window, cx) {
+            return true;
+        }
+        if action == "filter" && !text_focus {
+            return self.find_start(window, cx);
+        }
+        if !text_focus && self.find_action(action, cx) {
+            return true;
         }
         if action == "viewList" {
             self.user_set_view("list", cx);
@@ -166,6 +180,14 @@ impl Picker {
             self.go_up(cx);
         } else if action == "historyBack" {
             self.go_back(cx);
+        } else if action == "historyForward" {
+            self.go_forward(cx);
+        } else if action == "goHome" {
+            self.go_home(cx);
+        } else if action == "rename" && key != "enter" && self.focus.is_focused(window) {
+            self.focus_save_name(window, cx);
+        } else if action == "pageForward" && self.browse.listing.read(cx).view_mode() == "list" {
+            self.open_highlighted_folder(cx);
         } else if action == "pathBar" {
             // The shared entry opens in key(), before a Grid l can move the cursor.
             return false;

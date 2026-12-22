@@ -201,13 +201,15 @@ impl Shell {
         {
             host.clear_selection_for_menu(row);
         }
-        self.open_menu(
+        self.begin_menu_kept(
             side,
             row,
             (event.position.x.into(), event.position.y.into()),
+            (false, None, false, true),
             window,
             cx,
         );
+        self.cancel_pending_input();
         cx.stop_propagation();
     }
 
@@ -237,7 +239,9 @@ impl Shell {
             return;
         }
         let Some(facts) = host.pane.held.row(host.pane.cursor) else {
-            self.menu_notice(side, self.locale.catalog.tr("clipboard.no_cursor_row"), cx);
+            if !self.open_unloaded_cursor(side, "menu", window, cx) {
+                self.menu_notice(side, self.locale.catalog.tr("clipboard.no_cursor_row"), cx);
+            }
             return;
         };
         let target = self.menu_target_rect(side, host, facts, pane, window);

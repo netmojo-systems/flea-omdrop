@@ -55,7 +55,10 @@ fn said(cx: &mut TestAppContext, fixture: &Fixture) -> String {
 
 fn settings(cx: &mut TestAppContext, fixture: &Fixture, data: &str) {
     update(cx, fixture.handle, |shell, _, _| {
-        shell.launch.settings.data = jsondoc::parse(data).unwrap();
+        crate::g2::settings_pages::seams::merge(
+            &mut shell.launch.settings.data,
+            &jsondoc::parse(data).unwrap(),
+        );
     });
 }
 
@@ -247,6 +250,7 @@ fn shelf_plugin() -> flea::ui_logic_plugin_settings::wire::Plugin {
         enabled: true,
         source: flea::ui_logic_plugin_settings::wire::Source::Builtin,
         failure: None,
+        identity: String::new(),
         mark_path: String::new(),
         settings: Vec::new(),
         shelf: None,

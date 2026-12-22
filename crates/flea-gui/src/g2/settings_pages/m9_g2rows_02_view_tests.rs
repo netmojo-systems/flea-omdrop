@@ -1,8 +1,29 @@
-//! Filtered controls retain their writer, dependency guard and visible refusal.
+//! Settings View controls use their row's writer and show the resulting state.
 use super::SettingsView;
 use crate::g2::settings_pages::{seams::MemoryStore, tests::panel};
 use flea::{jsondoc::Json, ui_logic_settings_pages::rows::Role};
 use gpui::{Modifiers, TestAppContext};
+
+#[test]
+fn the_empty_folder_checkbox_only_writes_omi_visibility() {
+    let mut panel = panel(r#"{"emptyFolderRotate":false}"#);
+    panel.cursor = panel
+        .rows
+        .iter()
+        .position(|row| row.id == "emptyFolderOmi")
+        .unwrap();
+
+    for on in [false, true] {
+        panel.key("space", "", false);
+        let data = panel.document();
+        assert_eq!(data.get("emptyFolderOmi").and_then(Json::as_bool), Some(on));
+        assert_eq!(
+            data.get("emptyFolderRotate").and_then(Json::as_bool),
+            Some(false)
+        );
+        assert_eq!(panel.rows[panel.cursor].on, on);
+    }
+}
 
 #[gpui::test]
 fn m9_g2rows_02_filtered_choices_disabled_controls_and_refused_write(cx: &mut TestAppContext) {
@@ -49,7 +70,10 @@ fn m9_g2rows_02_filtered_choices_disabled_controls_and_refused_write(cx: &mut Te
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let usb = view.read_with(cx, |view, _| {
-        view.probe.bounds("row:preview.thumbUsb").unwrap().center()
+        view.probe
+            .bounds("row:preview.externalThumbnails")
+            .unwrap()
+            .center()
     });
     let before = view.read_with(cx, |view, _| view.panel.document().clone());
     cx.simulate_click(usb, Modifiers::none());
@@ -71,14 +95,21 @@ fn m9_g2rows_02_filtered_choices_disabled_controls_and_refused_write(cx: &mut Te
         let mut store = MemoryStore::new(view.panel.document().clone());
         store.refuse = true;
         view.panel.replace_store(Box::new(store));
+        view.panel.query_changed("external thumb".into());
         cx.notify();
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let before = view.read_with(cx, |view, _| view.panel.document().clone());
-    cx.simulate_click(usb, Modifiers::none());
+    let local = view.read_with(cx, |view, _| {
+        view.probe
+            .bounds("choice:preview.externalThumbnails:0")
+            .unwrap()
+            .center()
+    });
+    cx.simulate_click(local, Modifiers::none());
     view.read_with(cx, |view, _| {
         assert_eq!(*view.panel.document(), before);
-        assert_eq!(view.panel.query.as_deref(), Some("thumb"));
+        assert_eq!(view.panel.query.as_deref(), Some("external thumb"));
         assert!(view.panel.save_error.is_some());
         let lines = view.lines();
         let footer = lines.last().unwrap();

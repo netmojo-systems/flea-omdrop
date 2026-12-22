@@ -4,8 +4,14 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
 cd "$repo"
-ci_tools="$repo/.superpowers/ci-tools/imagemagick"
+ci_tools=/usr/local/lib/flea-ci-imagemagick
 export PATH="$ci_tools/bin:$PATH"
+
+cargo_bin="${FLEA_CARGO:-cargo}"
+case "$cargo_bin" in
+  cargo|mbx) ;;
+  *) echo "flea-release-build: unsupported FLEA_CARGO '$cargo_bin' (expected cargo or mbx)" >&2; exit 2 ;;
+esac
 
 case "${1:-}" in
   install-deps)
@@ -16,17 +22,20 @@ case "${1:-}" in
       build-essential ca-certificates curl fontconfig git jq pkg-config \
       libfontconfig1-dev libfreetype6-dev libwayland-dev libxcb1-dev \
       libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libegl1-mesa-dev libvulkan-dev \
-      libarchive-tools libglib2.0-bin libvulkan1 bubblewrap zstd ffmpeg libpng-dev libjpeg-dev libtiff-dev libwebp-dev poppler-utils \
+      libarchive-tools libglib2.0-bin libvulkan1 bubblewrap zstd ffmpeg libmpv2 ripgrep libxml2-dev libpng-dev libjpeg-dev libtiff-dev libwebp-dev libheif-dev libheif-plugin-aomdec libheif-plugin-aomenc libheif-plugin-libde265 libheif-plugin-x265 poppler-utils \
       libpoppler-glib8t64
     "$here/flea-ci-tools" fonts "$HOME/.local/share/fonts/flea-ci"
+    "${elevate[@]}" install -d -o "$(id -u)" -g "$(id -g)" "$ci_tools"
     "$here/flea-ci-tools" imagemagick "$ci_tools"
+    "${elevate[@]}" ln -sf "$ci_tools/bin/magick" /usr/bin/magick
+    "${elevate[@]}" ln -sf "$ci_tools/bin/montage" /usr/bin/montage
     ;;
   # Tests run the debug profile: GPUI compiles its debug selectors out of release builds, which the GUI tests query.
   test)
-    cargo test --locked --workspace --no-fail-fast
+    "$cargo_bin" test --locked --workspace --no-fail-fast
     PYTHONDONTWRITEBYTECODE=1 python3 -B "$repo/tests/bin-tarball.py"
     ;;
-  build) cargo build --release --locked --workspace --bins ;;
+  build) "$cargo_bin" build --release --locked --workspace --bins ;;
   stage)
     "$here/flea-bin-tarball" "${CARGO_TARGET_DIR:-target}/release/flea" "${VERSION:?}" "${ARCH:?}" "${OUTDIR:-dist}"
     ;;
@@ -36,7 +45,7 @@ case "${1:-}" in
     : > "$unpacked/.flea-release-owned"
     cleanup() {
       [ -n "$unpacked" ] && [[ "$unpacked" = /*/flea-release-check.* ]] && [ -f "$unpacked/.flea-release-owned" ] || return 1
-      rm -rf -- "$unpacked"
+      PYTHONDONTWRITEBYTECODE=1 python3 -B -c 'import shutil, sys; shutil.rmtree(sys.argv[1])' "$unpacked"
     }
     trap cleanup EXIT
     (cd "$dist" && sha256sum -c "flea-v${VERSION:?}-linux-${ARCH:?}.tar.gz.sha256")
@@ -55,7 +64,7 @@ case "${1:-}" in
     for catalog in "$repo"/i18n/*/flea.json; do
       cmp -s "$catalog" "${catalog#"$repo/"}" || { echo "flea-release-build: the tarball lacks ${catalog#"$repo/"} or carries another copy" >&2; missing=1; }
     done
-    for program in flea flea-gui; do
+    for program in flea flea-gui flea-airdrop flea-airdropd; do
       [ -x "$program" ] || { echo "flea-release-build: $program is not executable" >&2; missing=1; }
     done
     echo "checked $(wc -l <<< "$sources") paths flea-bin package() installs"
